@@ -1206,7 +1206,7 @@ class GallerySync:
             compensate_gitee_partial_uploads()
             return False
 
-    def remap_renumber_state(self, plan: tuple[RenameStep, ...]) -> None:
+    def remap_renumber_state(self, plan: tuple[RenameStep, ...], *, save: bool = True) -> None:
         """Remap local hash/SHA state after a renumber plan is finalized."""
         mapping = {step.source: step.target for step in plan}
         sanitize = getattr(self.store, "_sanitize", lambda value: str(value))
@@ -1229,7 +1229,8 @@ class GallerySync:
         invalidate_max_index = getattr(self.store, "invalidate_max_index_cache", None)
         if callable(invalidate_max_index):
             invalidate_max_index()
-        self.store.save_hash_index(force=True)
+        if save:
+            self.store.save_hash_index(force=True)
 
     def stage_local_renumber(
         self, plan: tuple[RenameStep, ...]

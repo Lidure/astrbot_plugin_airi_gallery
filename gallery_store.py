@@ -229,6 +229,28 @@ class GalleryStore:
         stat = path.stat()
         return {"size": int(stat.st_size), "mtime_ns": int(stat.st_mtime_ns)}
 
+    def verified_git_sha_cached(self, path: Path) -> str | None:
+        """Return an indexed blob SHA only when the file metadata still matches."""
+        key = self.hash_index_key(path)
+        if not key:
+            return None
+        try:
+            stat_data = self.hash_index_stat(path)
+        except OSError:
+            return None
+        with self.hash_index_lock:
+            entry = self.hash_index.get(key, {})
+            sha = entry.get("git_blob_sha")
+            if (
+                entry.get("size") == stat_data["size"]
+                and entry.get("mtime_ns") == stat_data["mtime_ns"]
+                and entry.get("hash")
+                and isinstance(sha, str) and len(sha) == 40
+                and all(c in "0123456789abcdef" for c in sha)
+            ):
+                return sha
+        return None
+
     def remember_file_hash(
         self,
         path: Path,

@@ -19,13 +19,32 @@ PAGE = ROOT / "pages" / "gallery"
 HARNESS = r"""
 <script>
 let scans = 0;
+let posted = [];
+let finishMovePreview;
+let finishMoveConfirm;
+let moved = false;
+// Simulate the native-dialog restrictions of AstrBot's sandboxed iframe.
+window.confirm = () => false;
+window.prompt = () => null;
 const image = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 const preview = {image, content_type: "image/gif"};
 window.AstrBotPluginPage = {
   ready: async () => {},
+  apiPost: async (endpoint, data) => {
+    posted.push({endpoint, data});
+    if (endpoint === "move_images" && data.action === "preview") {
+      return new Promise(resolve => { finishMovePreview = resolve; });
+    }
+    if (endpoint === "move_images" && data.action === "confirm") {
+      return new Promise(resolve => { finishMoveConfirm = result => { moved = true; resolve(result); }; });
+    }
+    return {ok: true};
+  },
   apiGet: async (endpoint) => {
-    if (endpoint === "categories") return {categories: ["demo"]};
-    if (endpoint === "category_images") return {images: [], total: 0};
+    if (endpoint === "categories") return {categories: ["demo", "target"]};
+    if (endpoint === "category_images") return moved ? {images: [], total: 0}
+      : {images: [{name: "12.gif", category: "demo", mtime: 1}], total: 1};
+    if (endpoint === "category_image" || endpoint === "category_thumbnail") return preview;
     if (endpoint === "sync_conflicts") {
       scans++;
       return {ok: true, count: 1, conflicts: [{
@@ -70,8 +89,24 @@ function snapshot() {
 window.addEventListener("load", async () => {
   try {
     await wait(() => [...document.querySelectorAll("#tabs .tab")].some(t => t.textContent === "demo"), "gallery initialized");
-    document.getElementById("view-conflicts-tab").click();
     if (!sessionStorage.getItem("test-reloaded")) {
+      [...document.querySelectorAll("#tabs .tab")].find(t => t.textContent === "demo").click();
+      await wait(() => document.querySelector(".move-single:not([hidden])"), "move control rendered");
+      document.querySelector(".move-single:not([hidden])").click();
+      document.getElementById("move-target-select").value = "target";
+      const move = document.getElementById("move-continue");
+      move.click();
+      await wait(() => finishMovePreview, "move preview requested");
+      assert(move.disabled && move.textContent.includes("正在"), "preview lacked visible progress");
+      finishMovePreview({ok: true, ticket: "test-move", target: "target", count: 1, remote: true});
+      await wait(() => !move.disabled && move.textContent.includes("确认移动"), "move preview complete");
+      move.click();
+      await wait(() => finishMoveConfirm, "move confirmation requested");
+      assert(move.disabled && move.textContent.includes("正在"), "move confirmation lacked visible progress");
+      assert(document.getElementById("move-review").textContent.includes("GitHub"), "move status lacked sync context");
+      finishMoveConfirm({ok:true,moved:1,remote:true});
+      await wait(() => document.getElementById("move-mask").hidden, "move finished");
+      document.getElementById("view-conflicts-tab").click();
       await wait(() => document.querySelector(".sync-conflict-side-remote img")?.src.startsWith("blob:"), "preview rendered");
       await wait(async () => (await snapshot())?.conflicts?.[0]?.preview?.remote?.image === image, "preview persisted after cache read and initial write");
       const saved = await snapshot();
@@ -81,6 +116,7 @@ window.addEventListener("load", async () => {
       location.reload();
       return;
     }
+    document.getElementById("view-conflicts-tab").click();
     await wait(() => document.querySelector(".sync-conflict-cache-hint"), "read-only snapshot restored");
     assert(scans === 0, "page reload triggered a scan");
     assert(document.querySelector(".sync-conflict-side-remote img").src.startsWith("blob:"), "preview did not restore");
@@ -91,6 +127,18 @@ window.addEventListener("load", async () => {
     await wait(async () => (await snapshot())?.updatedAt !== previous, "cache persisted again after restore");
     assert(!("ticket" in (await snapshot()).conflicts[0]), "recheck persisted ticket");
     assert((await snapshot()).conflicts[0].preview.remote.image === image, "recheck lost preview");
+    document.querySelector(".sync-conflict-actions .btn-save").click();
+    await wait(() => !document.getElementById("sync-conflict-confirm-mask").hidden, "in-page confirmation");
+    assert(posted.length === 0, "posted before confirmation");
+    const confirmInput = document.getElementById("sync-conflict-confirm-input");
+    const confirmBtn = document.getElementById("sync-conflict-confirm-submit");
+    assert(confirmBtn.disabled, "confirmation does not require phrase");
+    confirmInput.value = "覆盖本地";
+    confirmInput.dispatchEvent(new Event("input", {bubbles:true}));
+    assert(!confirmBtn.disabled, "correct phrase did not enable confirmation");
+    confirmBtn.click();
+    await wait(() => posted.length === 1 && !document.querySelector(".sync-conflict-card"), "conflict resolved");
+    assert(posted[0].endpoint === "sync_conflicts" && posted[0].data.action === "keep_remote" && posted[0].data.confirmation === "覆盖本地", "wrong resolution payload");
     await report(null);
   } catch (error) { await report(String(error) + " | scans=" + scans + " | summary=" + document.getElementById("sync-conflict-summary")?.textContent + " | cards=" + document.getElementById("sync-conflict-list")?.textContent + " | reload=" + sessionStorage.getItem("test-reloaded")); }
 });

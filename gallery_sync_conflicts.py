@@ -338,6 +338,19 @@ class GallerySyncConflictManager:
                     if local_path is None or not local_path.is_file():
                         continue
                     try:
+                        local_stat = local_path.stat()
+                        # The persistent hash index already records verified Git
+                        # blob SHAs. Unchanged files need only a stat, not a full
+                        # read; changed/unknown files still get hashed from bytes.
+                        with self.store.hash_index_lock:
+                            indexed = self.store.hash_index.get(git_path, {})
+                            unchanged = (
+                                indexed.get("size") == local_stat.st_size
+                                and indexed.get("mtime_ns") == local_stat.st_mtime_ns
+                                and indexed.get("git_blob_sha") == str(remote_entry.get("sha", "")).strip()
+                            )
+                        if unchanged and os.access(local_path, os.R_OK):
+                            continue
                         local_content = local_path.read_bytes()
                         local_stat = local_path.stat()
                     except OSError as exc:
@@ -416,70 +429,72 @@ class GallerySyncConflictManager:
                 self._consume_ticket(token)
                 return error
 
-            local_thumbnail = None
-            local_preview_error = None
-            try:
-                local_thumbnail = make_gallery_thumbnail_bytes(local_content)
-            except Exception as exc:
-                local_preview_error = "本地文件内容无法识别为受支持的图片格式，原文件未修改。"
-                self._warning(
-                    f"[Git Sync] WebUI 本地冲突预览生成失败 {ticket['path']}: {type(exc).__name__}"
-                )
+            local_mtime = local_path.stat().st_mtime
 
-            remote_content = None
-            remote_thumbnail = None
-            remote_preview_error = None
-            try:
-                remote_content = self.remote.get_file(ticket["path"])
-                if remote_content is None or git_blob_sha(remote_content) != ticket["remote_git_sha"]:
-                    remote_preview_error = "无法读取或校验 GitHub 图片；本地预览仍可单独查看。"
-                else:
-                    try:
-                        remote_thumbnail = make_gallery_thumbnail_bytes(remote_content)
-                    except Exception as exc:
-                        remote_preview_error = "GitHub 文件内容无法识别为受支持的图片格式。"
-                        self._warning(
-                            f"[Git Sync] WebUI 远端冲突预览生成失败 {ticket['path']}: {type(exc).__name__}"
-                        )
-            except Exception as exc:
-                remote_preview_error = "读取 GitHub 图片失败，请检查网络或稍后重试。"
-                self._warning(
-                    f"[Git Sync] WebUI 远端冲突预览读取失败 {ticket['path']}: {type(exc).__name__}"
-                )
+        local_thumbnail = None
+        local_preview_error = None
+        try:
+            local_thumbnail = make_gallery_thumbnail_bytes(local_content)
+        except Exception as exc:
+            local_preview_error = "本地文件内容无法识别为受支持的图片格式，原文件未修改。"
+            self._warning(
+                f"[Git Sync] WebUI 本地冲突预览生成失败 {ticket['path']}: {type(exc).__name__}"
+            )
 
-            commit_time = None
-            get_commit_time = getattr(self.remote, "get_file_last_commit_time", None)
-            if callable(get_commit_time):
+        remote_content = None
+        remote_thumbnail = None
+        remote_preview_error = None
+        try:
+            remote_content = getattr(self.remote, "get_file_for_preview", self.remote.get_file)(ticket["path"])
+            if remote_content is None or git_blob_sha(remote_content) != ticket["remote_git_sha"]:
+                remote_preview_error = "无法读取或校验 GitHub 图片；本地预览仍可单独查看。"
+            else:
                 try:
-                    commit_time = get_commit_time(ticket["path"])
-                except Exception:
-                    commit_time = None
-            with self._ticket_lock:
-                if token in self._tickets:
-                    self._tickets[token]["remote_commit_time"] = commit_time
+                    remote_thumbnail = make_gallery_thumbnail_bytes(remote_content)
+                except Exception as exc:
+                    remote_preview_error = "GitHub 文件内容无法识别为受支持的图片格式。"
+                    self._warning(
+                        f"[Git Sync] WebUI 远端冲突预览生成失败 {ticket['path']}: {type(exc).__name__}"
+                    )
+        except Exception as exc:
+            remote_preview_error = "读取 GitHub 图片失败，请检查网络或稍后重试。"
+            self._warning(
+                f"[Git Sync] WebUI 远端冲突预览读取失败 {ticket['path']}: {type(exc).__name__}"
+            )
 
-            return {
-                "ok": True,
-                "path": ticket["path"],
-                "local": {
-                    "image": local_thumbnail,
-                    "content_type": "image/jpeg",
-                    "sha256": hashlib.sha256(local_content).hexdigest(),
-                    "blob_sha": git_blob_sha(local_content),
-                    "size": len(local_content),
-                    "mtime_text": self._now_iso(local_path.stat().st_mtime),
-                    "preview_error": local_preview_error,
-                },
-                "remote": {
-                    "image": remote_thumbnail,
-                    "content_type": "image/jpeg",
-                    "sha256": hashlib.sha256(remote_content).hexdigest() if remote_content is not None else "",
-                    "blob_sha": git_blob_sha(remote_content) if remote_content is not None else ticket["remote_git_sha"],
-                    "size": len(remote_content) if remote_content is not None else int(ticket.get("remote_size", 0)),
-                    "commit_time": commit_time,
-                    "preview_error": remote_preview_error,
-                },
-            }
+        commit_time = None
+        get_commit_time = getattr(self.remote, "get_file_last_commit_time", None)
+        if callable(get_commit_time):
+            try:
+                commit_time = get_commit_time(ticket["path"])
+            except Exception:
+                commit_time = None
+        with self._ticket_lock:
+            if token in self._tickets:
+                self._tickets[token]["remote_commit_time"] = commit_time
+
+        return {
+            "ok": True,
+            "path": ticket["path"],
+            "local": {
+                "image": local_thumbnail,
+                "content_type": "image/jpeg",
+                "sha256": hashlib.sha256(local_content).hexdigest(),
+                "blob_sha": git_blob_sha(local_content),
+                "size": len(local_content),
+                "mtime_text": self._now_iso(local_mtime),
+                "preview_error": local_preview_error,
+            },
+            "remote": {
+                "image": remote_thumbnail,
+                "content_type": "image/jpeg",
+                "sha256": hashlib.sha256(remote_content).hexdigest() if remote_content is not None else "",
+                "blob_sha": git_blob_sha(remote_content) if remote_content is not None else ticket["remote_git_sha"],
+                "size": len(remote_content) if remote_content is not None else int(ticket.get("remote_size", 0)),
+                "commit_time": commit_time,
+                "preview_error": remote_preview_error,
+            },
+        }
 
     def _create_backup(self, actor: str, action: str, ticket: dict, local_content: bytes, remote_content: bytes) -> Path:
         self.backup_dir.mkdir(parents=True, exist_ok=True)
@@ -584,7 +599,12 @@ class GallerySyncConflictManager:
                 ticket, error = self._get_ticket(actor, token)
                 if error:
                     return error
-                local_path, local_content, remote_entry, error = self._verify_snapshot(ticket)
+                # The downloaded blob is verified immediately, followed by
+                # a fresh remote tree before backup/overwrite. Avoid fetching
+                # the full recursive tree twice within one confirmation.
+                local_path, local_content, remote_entry, error = self._verify_snapshot(
+                    ticket, verify_remote_tree=False
+                )
                 if error:
                     self._consume_ticket(token)
                     return error

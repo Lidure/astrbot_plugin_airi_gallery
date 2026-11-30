@@ -49,8 +49,11 @@ def test_conflict_ui_uses_snapshot_tickets_and_explicit_confirmation():
     assert 'apiPost("sync_conflicts"' in script
     assert '"覆盖远端"' in script
     assert '"覆盖本地"' in script
-    assert "window.confirm(" in script
-    assert "window.prompt(" in script
+    assert "confirmSyncConflict(conflict, action)" in script
+    resolve_body = script.split("async function resolveSyncConflict(", 1)[1].split("function renderSyncConflictSnapshot", 1)[0]
+    assert "window.confirm(" not in resolve_body
+    assert "window.prompt(" not in resolve_body
+    assert "sync-conflict-confirm-mask" in script
     assert "releaseConflictCardPreviews" in script
     assert "applySyncConflictPreview" in script
     assert "releasePreviewObjectUrls(syncConflictPreviewUrls)" in script or "syncConflictPreviewUrls" in script

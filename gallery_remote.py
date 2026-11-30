@@ -278,7 +278,11 @@ class GalleryRemote:
             )
         return result
 
-    def get_file(self, path: str) -> bytes | None:
+    def get_file_for_preview(self, path: str) -> bytes | None:
+        """Read-only preview must not overwrite another operation's SHA cache."""
+        return self.get_file(path, cache_sha=False)
+
+    def get_file(self, path: str, *, cache_sha: bool = True) -> bytes | None:
         encoded_path = quote(str(path), safe="/")
         url = f"{self.api_base()}/repos/{self.owner()}/{self.repo()}/contents/{encoded_path}"
         status, data = self.request("GET", url, params={"ref": self.branch()})
@@ -287,7 +291,7 @@ class GalleryRemote:
             return None
 
         sha = data.get("sha", "")
-        if sha:
+        if sha and cache_sha:
             self.sha_cache[path] = sha
 
         size = data.get("size", 0)
@@ -460,17 +464,24 @@ class GalleryRemote:
         value = metadata.get("date")
         return str(value).strip() if isinstance(value, str) and value.strip() else None
 
-    def get_head_commit_and_tree(self) -> tuple[str, str] | None:
+    def get_github_head_sha(self) -> str | None:
+        """Read just the current branch ref, without fetching its commit again."""
         if self.platform() != "github":
             return None
         ref_url = f"{self.api_base()}/repos/{self.owner()}/{self.repo()}/git/ref/heads/{self.branch()}"
         status, ref_data = self.request("GET", ref_url)
-        if status != 200 or not ref_data:
+        if status != 200 or not isinstance(ref_data, Mapping):
             self._warning(f"[Git Sync] 获取 GitHub 分支引用失败 (HTTP {status})")
             return None
         commit_sha = ((ref_data.get("object") or {}).get("sha") or "").strip()
         if not commit_sha:
             self._warning("[Git Sync] GitHub 分支引用缺少 commit SHA。")
+            return None
+        return commit_sha
+
+    def get_head_commit_and_tree(self) -> tuple[str, str] | None:
+        commit_sha = self.get_github_head_sha()
+        if not commit_sha:
             return None
         commit_url = f"{self.api_base()}/repos/{self.owner()}/{self.repo()}/git/commits/{commit_sha}"
         status, commit_data = self.request("GET", commit_url)
@@ -482,6 +493,25 @@ class GalleryRemote:
             self._warning("[Git Sync] GitHub HEAD commit 缺少 tree SHA。")
             return None
         return commit_sha, tree_sha
+
+    def get_github_blob(self, sha: str) -> bytes | None:
+        """Read an immutable, SHA-verified blob directly, not a moving branch path."""
+        if self.platform() != "github" or not isinstance(sha, str) or len(sha) != 40 or any(
+            char not in "0123456789abcdef" for char in sha
+        ):
+            return None
+        url = f"{self.api_base()}/repos/{self.owner()}/{self.repo()}/git/blobs/{sha}"
+        status, data = self.request("GET", url, timeout=60)
+        if status != 200 or not isinstance(data, Mapping) or data.get("sha") != sha:
+            return None
+        try:
+            if data.get("encoding") != "base64" or not isinstance(data.get("content"), str):
+                return None
+            content = b64mod.b64decode("".join(data["content"].split()), validate=True)
+            actual_sha = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            return content if actual_sha == sha else None
+        except (ValueError, TypeError):
+            return None
 
     def create_github_blob(self, content: bytes) -> str | None:
         url = f"{self.api_base()}/repos/{self.owner()}/{self.repo()}/git/blobs"

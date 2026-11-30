@@ -112,6 +112,8 @@ def _mock_remote(migration, store, remote):
     remote.get_head_commit_and_tree = Mock(return_value=("head", "root-tree"))
     remote.list_tree_at = Mock(return_value=tree)
     remote.get_file = Mock(return_value=manifest_raw)
+    remote.get_github_blob = Mock(return_value=manifest_raw)
+    remote.get_github_head_sha = Mock(return_value="head")
     remote.create_github_blob = Mock(return_value="new-manifest-blob")
     remote.create_github_tree = Mock(side_effect=[
         "new-target-tree", "new-source-tree", "new-gallery-tree", "new-root-tree",
@@ -131,10 +133,14 @@ def test_github_move_reuses_blob_and_commits_manifest_atomically(tmp_path):
     assert (store.gallery_root / "airi图片" / "12.png").read_bytes() == b"local-remote-identical"
     assert remote.update_github_ref.call_count == 1
     assert remote.create_github_commit.call_count == 1
-    additions = remote.create_github_tree.call_args_list[0].args[1]
-    assert additions == [{"path": "12.png", "mode": "100644", "type": "blob", "sha": sha}]
-    deletes = remote.create_github_tree.call_args_list[1].args[1]
-    assert deletes == [{"path": "12.png", "mode": "100644", "type": "blob", "sha": None}]
+    assert remote.create_github_tree.call_count == 1
+    base_tree, changes = remote.create_github_tree.call_args.args
+    assert base_tree == "root-tree"
+    assert {entry["path"]: entry["sha"] for entry in changes} == {
+        "gallery/airi图片/12.png": sha,
+        "gallery/图片/12.png": None,
+        "gallery/gallery_index.json": "new-manifest-blob",
+    }
     created_manifest_raw = remote.create_github_blob.call_args.args[0]
     manifest = json.loads(created_manifest_raw)
     assert manifest["max_index"] == 12
@@ -194,3 +200,147 @@ def test_active_sync_returns_busy_without_modification(tmp_path):
         sync.sync_lock.release()
     assert result["busy"]
     assert source.exists()
+
+
+
+def test_migration_confirmation_only_scans_and_persists_index_once(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    _mock_remote(migration, store, remote)
+    items = migration.preview("图片", "airi图片", (12,))
+    store.iter_image_files = Mock(wraps=store.iter_image_files)
+    store.save_hash_index = Mock(wraps=store.save_hash_index)
+    assert migration.execute(items)["ok"]
+    assert store.iter_image_files.call_count == 1
+    assert store.save_hash_index.call_count == 1
+
+
+def test_github_migration_avoids_redundant_head_and_manifest_requests(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    _mock_remote(migration, store, remote)
+    assert migration.execute(migration.preview("图片", "airi图片", (12,)))["ok"]
+    assert remote.get_head_commit_and_tree.call_count == 1
+    assert remote.get_github_head_sha.call_count == 1
+    remote.get_github_blob.assert_called_once()
+    remote.get_file.assert_not_called()
+    remote.list_tree_at.assert_called_once_with("root-tree")
+
+
+def test_migration_ref_advance_during_commit_is_rejected(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    source, _ = _mock_remote(migration, store, remote)
+    remote.get_github_head_sha.return_value = "newer-head"
+    result = migration.execute(migration.preview("图片", "airi图片", (12,)))
+    assert not result["ok"]
+    assert source.exists()
+    remote.update_github_ref.assert_not_called()
+
+
+def test_migration_target_category_cannot_replace_remote_non_directory(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    source, _ = _mock_remote(migration, store, remote)
+    remote.list_tree_at.return_value.append({
+        "path": "gallery/airi图片", "type": "blob", "sha": "not-a-tree",
+    })
+    result = migration.execute(migration.preview("图片", "airi图片", (12,)))
+    assert not result["ok"]
+    assert source.exists()
+    remote.create_github_tree.assert_not_called()
+
+
+def test_migration_uncertain_ref_success_is_verified_before_local_rollback(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    source, _ = _mock_remote(migration, store, remote)
+    remote.get_github_head_sha.side_effect = ["head", "new-commit"]
+    def lost_response(commit_sha):
+        remote.ref_update_outcome = "uncertain"
+        return False
+    remote.update_github_ref.side_effect = lost_response
+    result = migration.execute(migration.preview("图片", "airi图片", (12,)))
+    assert result["ok"]
+    assert not source.exists()
+    assert (store.gallery_root / "airi图片" / "12.png").exists()
+
+
+def test_migration_preview_uses_verified_sha_but_confirm_rechecks_real_bytes(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    migration, store, _, _ = _env(tmp_path)
+    source = _image(store, content=b"original")
+    store.remember_verified_remote_content("gallery/图片/12.png", b"original", git_blob_sha(b"original"))
+    original = Path.read_bytes
+    def fail_if_read(path):
+        assert path != source, "preview should not read unchanged verified file"
+        return original(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", fail_if_read)
+        items = migration.preview("图片", "airi图片", (12,))
+    stat = source.stat()
+    source.write_bytes(b"modified")  # same size and restored mtime
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert not migration.execute(items)["ok"]
+    assert source.read_bytes() == b"modified"
+
+
+def test_migration_refuses_target_path_that_is_a_tree(tmp_path):
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    source, _ = _mock_remote(migration, store, remote)
+    remote.list_tree_at.return_value.extend([
+        {"path": "gallery/airi图片", "type": "tree", "sha": "target-tree"},
+        {"path": "gallery/airi图片/12.png", "type": "tree", "sha": "nested-tree"},
+    ])
+    result = migration.execute(migration.preview("图片", "airi图片", (12,)))
+    assert not result["ok"]
+    assert source.exists()
+    remote.create_github_tree.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [1, 50])
+def test_real_remote_primitive_request_count_is_constant_for_batch_move(tmp_path, count):
+    import base64
+    migration, store, _, remote = _env(tmp_path, remote_enabled=True)
+    tree = [
+        {"path": "gallery", "type": "tree", "sha": "gallery-tree"},
+        {"path": "gallery/图片", "type": "tree", "sha": "source-tree"},
+    ]
+    manifest = {"algorithm": migration.sync.manifest_algorithm, "files": {}}
+    for i in range(1, count + 1):
+        content = f"image-{i}".encode()
+        _image(store, number=i, content=content)
+        path = f"gallery/图片/{i}.png"
+        tree.append({"path": path, "type": "blob", "sha": git_blob_sha(content)})
+        manifest["files"][path] = {"perceptual_hash": "0123456789abcdef"}
+    raw_manifest = json.dumps(manifest).encode()
+    manifest_sha = git_blob_sha(raw_manifest)
+    tree.append({"path": migration.sync.manifest_path, "type": "blob", "sha": manifest_sha})
+    requests = []
+    def request(method, url, **kwargs):
+        requests.append((method, url, kwargs))
+        if method == "GET" and url.endswith("/git/ref/heads/main"):
+            return 200, {"object": {"sha": "head"}}
+        if method == "GET" and url.endswith("/git/commits/head"):
+            return 200, {"tree": {"sha": "root-tree"}}
+        if method == "GET" and url.endswith("/git/trees/root-tree"):
+            return 200, {"tree": tree, "truncated": False}
+        if method == "GET" and url.endswith("/git/blobs/" + manifest_sha):
+            return 200, {"sha": manifest_sha, "encoding": "base64", "content": base64.b64encode(raw_manifest).decode()}
+        if method == "POST" and url.endswith("/git/blobs"):
+            return 201, {"sha": git_blob_sha(base64.b64decode(kwargs["json_body"]["content"]))}
+        if method == "POST" and url.endswith("/git/trees"):
+            assert kwargs["json_body"]["base_tree"] == "root-tree"
+            changes = kwargs["json_body"]["tree"]
+            assert len(changes) == count * 2 + 1
+            assert sum(change["sha"] is None for change in changes) == count
+            return 201, {"sha": "new-tree"}
+        if method == "POST" and url.endswith("/git/commits"):
+            assert kwargs["json_body"]["parents"] == ["head"]
+            return 201, {"sha": "new-commit"}
+        if method == "PATCH" and url.endswith("/git/refs/heads/main"):
+            assert kwargs["json_body"] == {"sha": "new-commit", "force": False}
+            return 200, {"ok": True}
+        raise AssertionError(f"Unexpected {method} {url}")
+    remote.request = request
+    result = migration.execute(migration.preview("图片", "airi图片", tuple(range(1, count + 1))))
+    assert result["ok"], result
+    assert len(requests) == 9
+    assert sum(method == "PATCH" for method, _, _ in requests) == 1
+    assert len(list((store.gallery_root / "airi图片").glob("*.png"))) == count

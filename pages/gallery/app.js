@@ -54,6 +54,7 @@ const moveSelection = new MoveSelection(50);
 let activeView = "gallery";
 let syncConflictsLoaded = false;
 let syncConflictsBusy = false;
+let syncConflictResolving = false;
 let syncConflictLoadId = 0;
 let syncConflictSnapshot = [];
 let syncConflictSnapshotUpdatedAt = "";
@@ -78,6 +79,14 @@ const syncConflictSummary = $("sync-conflict-summary");
 const syncConflictList = $("sync-conflict-list");
 const syncConflictHistorySummary = $("sync-conflict-history-summary");
 const syncConflictHistoryList = $("sync-conflict-history-list");
+const syncConflictConfirmMask = $("sync-conflict-confirm-mask");
+const syncConflictConfirmSummary = $("sync-conflict-confirm-summary");
+const syncConflictConfirmLabel = $("sync-conflict-confirm-label");
+const syncConflictConfirmInput = $("sync-conflict-confirm-input");
+const syncConflictConfirmCancel = $("sync-conflict-confirm-cancel");
+const syncConflictConfirmSubmit = $("sync-conflict-confirm-submit");
+let syncConflictConfirmation = null;
+let syncConflictPhrase = "";
 const tabs = $("tabs");
 const grid = $("grid");
 const upSel = $("up-sel");
@@ -418,6 +427,11 @@ function createSyncConflictCard(conflict) {
     actions.append(unavailable);
   }
   card.append(actions);
+  const status = document.createElement("p");
+  status.className = "sync-conflict-operation-status";
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  card.append(status);
   return card;
 }
 
@@ -522,29 +536,71 @@ async function loadSyncConflictHistory(force = false) {
   }
 }
 
+function finishSyncConflictConfirmation(value) {
+  const pending = syncConflictConfirmation;
+  if (!pending) return;
+  syncConflictConfirmation = null;
+  syncConflictConfirmMask.hidden = true;
+  syncConflictConfirmInput.value = "";
+  pending(value);
+}
+
+syncConflictConfirmInput.addEventListener("input", () => {
+  syncConflictConfirmSubmit.disabled = syncConflictConfirmInput.value !== syncConflictPhrase;
+});
+syncConflictConfirmCancel.addEventListener("click", () => finishSyncConflictConfirmation(null));
+syncConflictConfirmSubmit.addEventListener("click", () => {
+  if (!syncConflictConfirmSubmit.disabled) finishSyncConflictConfirmation(syncConflictPhrase);
+});
+syncConflictConfirmMask.addEventListener("click", event => {
+  if (event.target === syncConflictConfirmMask) finishSyncConflictConfirmation(null);
+});
+document.addEventListener("keydown", event => {
+  if (syncConflictConfirmMask.hidden) return;
+  if (event.key === "Escape") finishSyncConflictConfirmation(null);
+  if (event.key === "Enter" && !syncConflictConfirmSubmit.disabled) {
+    event.preventDefault();
+    finishSyncConflictConfirmation(syncConflictPhrase);
+  }
+});
+
+function confirmSyncConflict(conflict, action) {
+  const keepLocal = action === "keep_local";
+  syncConflictPhrase = keepLocal ? "覆盖远端" : "覆盖本地";
+  syncConflictConfirmSummary.textContent = (keepLocal
+    ? "保留树莓派本地版本，覆盖 GitHub 远端文件："
+    : "保留 GitHub 版本，覆盖树莓派本地文件：") + conflict.path;
+  syncConflictConfirmLabel.textContent = "请输入“" + syncConflictPhrase + "”确认";
+  syncConflictConfirmInput.value = "";
+  syncConflictConfirmSubmit.disabled = true;
+  syncConflictConfirmMask.hidden = false;
+  syncConflictConfirmInput.focus();
+  return new Promise(resolve => { syncConflictConfirmation = resolve; });
+}
+
 async function resolveSyncConflict(conflict, card, action) {
   if (!conflict.ticket || card.dataset.busy === "true") return;
-  let confirmation = "";
-  if (action === "keep_local" || action === "keep_remote") {
-    const target = action === "keep_local" ? "GitHub 远端" : "树莓派本地";
-    const phrase = action === "keep_local" ? "覆盖远端" : "覆盖本地";
-    const accepted = window.confirm(
-      "确定使用" + (action === "keep_local" ? "树莓派本地" : "GitHub 远端") +
-      "版本，覆盖" + target + "文件？\n\n" + conflict.path +
-      "\n\n操作前会备份双方原文件；若任一侧内容已变化，将拒绝执行。"
-    );
-    if (!accepted) return;
-    confirmation = window.prompt("为防止误操作，请输入“" + phrase + "”继续：", "");
-    if (confirmation !== phrase) {
-      if (confirmation !== null) showMsg("确认文本不匹配，未执行任何修改。", false);
-      return;
-    }
+  if (syncConflictResolving || syncConflictsBusy) {
+    showMsg("另一个冲突操作正在进行，请稍后重试。", false);
+    return;
   }
-
+  syncConflictResolving = true;
   card.dataset.busy = "true";
+  syncConflictReload.disabled = true;
   const buttons = [...card.querySelectorAll(".sync-conflict-actions button")];
   for (const button of buttons) button.disabled = true;
+  const status = card.querySelector(".sync-conflict-operation-status");
   try {
+    let confirmation = "";
+    if (action === "keep_local" || action === "keep_remote") {
+      confirmation = await confirmSyncConflict(conflict, action);
+      if (confirmation === null) return;
+    }
+    status.hidden = false;
+    status.classList.remove("is-error");
+    status.textContent = action === "skip"
+      ? "正在保存跳过记录…"
+      : "正在校验远端文件、备份双方版本并处理冲突，请勿重复点击…";
     const result = await apiPost("sync_conflicts", {
       action,
       ticket: conflict.ticket,
@@ -563,13 +619,14 @@ async function resolveSyncConflict(conflict, card, action) {
       if (badge) badge.textContent = "已跳过";
       const actions = card.querySelector(".sync-conflict-actions");
       if (actions) actions.textContent = "双方文件均未修改。该记录已保存；如需重新处理，请点击上方重新检查。";
-      await writeSyncConflictCache();
+      status.textContent = "已跳过，双方文件均未修改。";
+      void writeSyncConflictCache();
       void loadSyncConflictHistory(true);
       showMsg("已跳过该冲突，双方文件均未修改。");
     } else {
       syncConflictSnapshot = syncConflictSnapshot.filter(item => conflictSnapshotKey(item) !== conflictSnapshotKey(conflict));
-      await writeSyncConflictCache();
       card.remove();
+      void writeSyncConflictCache();
       const remaining = syncConflictList.querySelectorAll(".sync-conflict-card").length;
       syncConflictSummary.textContent = remaining
         ? "尚有 " + remaining + " 项冲突待处理。"
@@ -581,14 +638,20 @@ async function resolveSyncConflict(conflict, card, action) {
       );
     }
   } catch (error) {
-    showMsg(error.message || "冲突处理失败，请刷新后重试", false);
-    if (/已变化|已过期|已失效|SHA/.test(error.message || "")) {
+    const message = error.message || "冲突处理失败，请重新检查后重试";
+    status.hidden = false;
+    status.classList.add("is-error");
+    status.textContent = message;
+    showMsg(message, false);
+    if (/已变化|已过期|已失效|SHA/.test(message)) {
       syncConflictsLoaded = false;
-      void loadSyncConflicts(true);
-    } else {
-      card.dataset.busy = "false";
-      for (const button of buttons) button.disabled = false;
+      status.textContent += " 请点击上方重新检查。";
     }
+  } finally {
+    syncConflictResolving = false;
+    card.dataset.busy = "false";
+    syncConflictReload.disabled = syncConflictsBusy;
+    for (const button of buttons) button.disabled = !conflict.ticket;
   }
 }
 
@@ -624,7 +687,7 @@ function renderSyncConflictSnapshot(conflicts, cached = false) {
 }
 
 async function loadSyncConflicts(force = false) {
-  if (syncConflictsBusy || (syncConflictsLoaded && !force)) return;
+  if (syncConflictResolving || syncConflictsBusy || (syncConflictsLoaded && !force)) return;
   syncConflictsBusy = true;
   const requestId = ++syncConflictLoadId;
   syncConflictReload.disabled = true;
@@ -654,12 +717,12 @@ async function loadSyncConflicts(force = false) {
     const conflicts = Array.isArray(result.conflicts) ? result.conflicts : [];
     for (const conflict of conflicts) {
       const previous = previousByKey.get(conflictSnapshotKey(conflict));
-      if (previous?.preview) conflict.preview = previous.preview;
+      if (previous?.preview?.remote?.image) conflict.preview = previous.preview;
     }
     syncConflictSnapshot = conflicts;
     syncConflictSnapshotUpdatedAt = new Date().toISOString();
     syncConflictsLoaded = true;
-    await writeSyncConflictCache();
+    void writeSyncConflictCache();
     syncConflictSummary.textContent = conflicts.length
       ? "发现 " + (result.count ?? conflicts.length) + " 项同路径内容冲突。预览可分别加载；无法识别的一侧不会影响另一侧。"
       : "未发现同路径内容冲突，本地与 GitHub 的同名图片内容一致。";
@@ -1057,6 +1120,9 @@ moveContinue.addEventListener("click", async () => {
     if (!target) { showMsg("请选择或输入目标分类", false); moveTargetSelect.focus(); return; }
     if (target === state.source) { showMsg("目标分类不能与原分类相同", false); return; }
     setMoveDialogBusy(true);
+    moveReview.textContent = "正在检查所选图片、编号与目标分类…";
+    moveReview.hidden = false;
+    moveContinue.textContent = "正在检查…";
     try {
       const result = await apiPost("move_images", {
         action: "preview", source: state.source, target, names: state.names,
@@ -1065,18 +1131,28 @@ moveContinue.addEventListener("click", async () => {
       if (moveDialogState !== state) return;
       state.ticket = result.ticket;
       state.target = result.target;
+      state.remote = result.remote;
       moveReview.textContent = "即将从「" + state.source + "」移动到「" + state.target + "」\n" +
         "共 " + result.count + " 张，图片内容保持不变。\n" +
         (result.remote ? "GitHub 将同步更新图片路径及索引。" : "当前为仅本地迁移。") +
         "\n确认有效期 5 分钟；请再次核对目标分类。";
       moveReview.hidden = false;
       moveContinue.textContent = "确认移动 " + result.count + " 张";
-    } catch (error) { showMsg(error.message || "预览失败", false); }
+    } catch (error) {
+      moveReview.textContent = error.message || "预览失败，请重试。";
+      moveContinue.textContent = "重新预览迁移";
+      showMsg(moveReview.textContent, false);
+    }
     finally { setMoveDialogBusy(false); }
     return;
   }
   const ticket = state.ticket;
   setMoveDialogBusy(true);
+  moveContinue.textContent = "正在移动…";
+  moveReview.hidden = false;
+  moveReview.textContent = "正在将 " + state.names.length + " 张图片移动到「" + state.target + "」。\n" +
+    (state.remote ? "正在核对 GitHub 快照并原子更新索引，网络较慢时可能需要等待。" : "正在核对并更新本地图集索引。") +
+    "\n操作完成前请勿重复提交。";
   try {
     const result = await apiPost("move_images", { action: "confirm", ticket });
     if (result?.ok !== true) throw new Error(result?.error || "移动失败，请重新预览");
@@ -1089,16 +1165,16 @@ moveContinue.addEventListener("click", async () => {
     clearImageCache(state.target);
     clearImageCache(ALL_CATEGORY);
     currentPage = 1;
-    await loadCats();
-    await loadImgs();
     updateMoveSelectionUI();
     showMsg("已移动 " + result.moved + " 张到「" + state.target + "」");
+    await Promise.all([loadCats(), loadImgs()]);
   } catch (error) {
     // Confirm consumes its ticket server-side, even when the transaction failed.
     state.ticket = "";
-    moveReview.hidden = true;
+    moveReview.hidden = false;
+    moveReview.textContent = error.message || "移动失败，请检查同步状态。";
     moveContinue.textContent = "重新预览迁移";
-    showMsg(error.message || "移动失败，请检查同步状态", false);
+    showMsg(moveReview.textContent, false);
   } finally { setMoveDialogBusy(false); }
 });
 

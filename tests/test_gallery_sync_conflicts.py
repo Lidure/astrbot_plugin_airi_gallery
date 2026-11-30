@@ -373,3 +373,66 @@ def test_unsupported_platform_and_missing_actor_are_rejected(tmp_path):
     assert manager.list_conflicts("")["status"] == 403
     remote.platform = lambda: "gitee"
     assert manager.list_conflicts("dashboard-admin")["status"] == 409
+
+
+def test_unchanged_indexed_file_is_not_read_when_checking_conflicts(tmp_path, monkeypatch):
+    manager, store, _, remote, local_path, local_bytes, _ = make_manager(tmp_path)
+    remote.remote_bytes = local_bytes
+    stat = local_path.stat()
+    store.hash_index[GIT_PATH] = {
+        "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+        "git_blob_sha": git_blob_sha(local_bytes),
+    }
+    original = Path.read_bytes
+    def read(path):
+        assert path != local_path, "unchanged indexed image should not be read"
+        return original(path)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    assert manager.list_conflicts("dashboard-admin")["count"] == 0
+
+
+def test_changed_indexed_file_is_rehashed(tmp_path):
+    manager, store, _, remote, local_path, local_bytes, _ = make_manager(tmp_path)
+    remote.remote_bytes = local_bytes
+    stat = local_path.stat()
+    store.hash_index[GIT_PATH] = {
+        "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+        "git_blob_sha": git_blob_sha(local_bytes),
+    }
+    local_path.write_bytes(b"changed image bytes")
+    assert list_one(manager)["local"]["blob_sha"] == git_blob_sha(b"changed image bytes")
+
+
+def test_resolution_uses_only_one_fresh_remote_tree(tmp_path):
+    manager, _, _, remote, _, _, _ = make_manager(tmp_path)
+    conflict = list_one(manager)
+    original = remote.list_tree
+    calls = []
+    def tree():
+        calls.append(1)
+        return original()
+    remote.list_tree = tree
+    result = manager.resolve("dashboard-admin", conflict["ticket"], "keep_remote", "覆盖本地")
+    assert result["ok"]
+    assert len(calls) == 1
+
+
+def test_preview_does_not_hold_mutation_lock_during_network_request(tmp_path):
+    manager, _, sync, remote, _, _, _ = make_manager(tmp_path)
+    conflict = list_one(manager)
+    original = remote.get_file
+    def get_file(path):
+        acquired = []
+        def check():
+            ok = sync.mutation_lock.acquire(blocking=False)
+            acquired.append(ok)
+            if ok:
+                sync.mutation_lock.release()
+        thread = threading.Thread(target=check)
+        thread.start()
+        thread.join()
+        assert acquired == [True]
+        return original(path)
+    remote.get_file = get_file
+    result = manager.preview("dashboard-admin", conflict["ticket"])
+    assert result["remote"]["image"], result["remote"]["preview_error"]

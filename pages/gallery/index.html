@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Airi Gallery</title>
-  <link rel="stylesheet" href="./style.css?v=16" />
+  <link rel="stylesheet" href="./style.css?v=17" />
 </head>
 <body>
   <div class="container">
@@ -251,6 +251,22 @@
     </section>
   </div>
 
+  <div class="move-mask" id="sync-conflict-confirm-mask" role="dialog" aria-modal="true" aria-labelledby="sync-conflict-confirm-title" hidden>
+    <section class="move-dialog">
+      <h2 id="sync-conflict-confirm-title">确认解决同步冲突</h2>
+      <p id="sync-conflict-confirm-summary" class="move-description"></p>
+      <p class="move-preview-hint">操作前备份双方原文件，并重新校验内容，任何一侧发生变化均不会盲目覆盖。</p>
+      <div class="field">
+        <label id="sync-conflict-confirm-label" for="sync-conflict-confirm-input"></label>
+        <input id="sync-conflict-confirm-input" type="text" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="move-dialog-actions">
+        <button class="btn btn-quiet" id="sync-conflict-confirm-cancel" type="button">取消</button>
+        <button class="btn btn-primary" id="sync-conflict-confirm-submit" type="button" disabled>确认覆盖</button>
+      </div>
+    </section>
+  </div>
+
   <div class="modal-mask" id="mask" role="dialog" aria-modal="true" aria-label="图片预览">
     <div class="modal">
       <button class="close-btn" id="close" type="button" aria-label="关闭预览">×</button>
@@ -258,6 +274,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=17"></script>
+  <script type="module" src="./app.js?v=19"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.10-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.11-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -416,6 +416,15 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.11
+- 修复 AstrBot 沙箱 iframe 内“保留本地 / 保留 GitHub”点击无响应：使用页面内确认弹窗，保留确认文字和双方备份机制，并显示处理进度及失败原因。
+- 冲突检查复用已验证的 Git Blob 哈希索引，未变更且与远端一致的图片不再读取原文件；变化或未索引的文件仍重新读取并校验。
+- 预览期间不再长时间占用图库写入锁；覆盖前仍重新核对本地与远端快照，避免重复读取整棵 GitHub 文件树。
+- 增加哈希索引、并发锁、重复请求与真实 Firefox 确认交互的回归测试。
+- **跨分类移动提速**：单张和批量移动复用 Git Blob，源路径删除、目标路径添加和感知索引更新合并为一次 GitHub tree 创建；正常情况下约 17 次远端 API 请求降为 9 次，提交前仍校验 HEAD 并使用非强制提交。
+- **减少本地重复检查**：移动预览复用未变更的哈希索引，确认阶段仍读取实际文件重新校验；复用同一次本地路径扫描，最终一次性保存哈希索引。
+- **移动反馈增强**：预览与确认阶段显示处理中提示，操作失败保留原因；成功后立即通知，并行刷新分类与图库。
+
 ### v2.12.10
 - 紧急修复 WebUI 模块中重复函数声明导致页面无法初始化、点击无响应的问题。
 - 修复 IndexedDB 读写重复使用已关闭的数据库连接导致冲突清单和预览无法持久保存的问题。

@@ -718,3 +718,9 @@ input:focus, select:focus { border-color: var(--accent); outline: 3px solid var(
 @media (max-width: 640px) {
   .sync-conflict-history-row { align-items: flex-start; }
 }
+
+/* In-page confirmation is compatible with AstrBot's sandboxed iframe. */
+#sync-conflict-confirm-mask[hidden] { display: none; }
+#sync-conflict-confirm-summary { overflow-wrap: anywhere; }
+.sync-conflict-operation-status { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.sync-conflict-operation-status.is-error { color: var(--red); }
