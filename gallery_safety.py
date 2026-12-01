@@ -633,6 +633,32 @@ def indexed_images_from_remote_tree(
     return tuple(records)
 
 
+def build_duplicate_renumber_plan(
+    paths: Iterable[str], supported_suffixes: set[str]
+) -> tuple[RenameStep, ...]:
+    """Keep the first path for each numeric ID; allocate above the current maximum."""
+    groups: dict[int, list[PurePosixPath]] = {}
+    for raw in sorted(set(paths)):
+        path = _safe_gallery_relative_path(raw)
+        if (
+            path is None
+            or len(path.parts) != 3
+            or path.suffix.lower() not in supported_suffixes
+            or not path.stem.isdecimal()
+        ):
+            continue
+        groups.setdefault(int(path.stem), []).append(path)
+    next_id = max(groups, default=0) + 1
+    steps = []
+    for number in sorted(groups):
+        for path in groups[number][1:]:
+            steps.append(RenameStep(
+                path.as_posix(), (path.parent / f"{next_id}{path.suffix}").as_posix()
+            ))
+            next_id += 1
+    return tuple(steps)
+
+
 def build_global_renumber_plan(
     paths: Iterable[str], supported_suffixes: set[str]
 ) -> tuple[RenameStep, ...]:

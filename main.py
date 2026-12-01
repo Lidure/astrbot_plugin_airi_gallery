@@ -283,7 +283,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.11"
+CURRENT_PLUGIN_VERSION = "v2.12.12"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -747,6 +747,8 @@ class Main(Star):
                 else:
                     report = await self._renumber_gallery_consistently()
                     await event.send(event.plain_result(self._format_renumber_report(report)))
+            elif kind == "repair_duplicate_numbers":
+                await self.cmd_repair_duplicate_numbers(event)
             elif kind == "push_to_remote":
                 if not self._is_allowed(event):
                     await event.send(event.plain_result("没有权限执行此操作。"))
@@ -1162,6 +1164,20 @@ class Main(Star):
             return
         report = await self._renumber_gallery_consistently()
         await event.send(event.plain_result(self._format_renumber_report(report)))
+
+    @filter.command("修复编号冲突")
+    async def cmd_repair_duplicate_numbers(self, event: AstrMessageEvent):
+        """仅修复重复数字编号，保留其余图片编号。"""
+        if self._event_gallery_command_text(event) != "/修复编号冲突":
+            return
+        if not self._is_allowed(event):
+            await event.send(event.plain_result("没有权限执行此操作。"))
+            event.stop_event()
+            return
+        await event.send(event.plain_result("正在检查重复编号，仅修复冲突图片，请稍候。"))
+        report = await self._repair_duplicate_numbers()
+        await event.send(event.plain_result(self._format_duplicate_repair_report(report)))
+        event.stop_event()
 
     @filter.command("去重图库")
     async def cmd_dedupe_gallery(self, event: AstrMessageEvent):
@@ -2862,6 +2878,7 @@ class Main(Star):
                 "",
                 "维护与同步（建议管理员使用）：",
                 "- /导入图库：重新扫描 gallery 并整理数字编号",
+                "- /修复编号冲突：只修复重复编号，保留其他编号",
                 "- /画廊检查：只读检查配置、权限、远程连接和插件更新",
                 "- /立即同步：立即从远程仓库拉取新增图片到本地（别名：/同步远程）",
                 "- /推送到远程：推送本地新增或变更图片，已存在则跳过",
@@ -2995,6 +3012,8 @@ class Main(Star):
 
         if normalized == "/导入图库":
             return "import", None
+        if normalized == "/修复编号冲突":
+            return "repair_duplicate_numbers", None
 
         if normalized == "/强制上传":
             return "force_similar_upload", None
@@ -4276,6 +4295,24 @@ class Main(Star):
     def _format_renumber_report(report: dict) -> str:
         return _format_renumber_report_impl(report)
 
+    async def _repair_duplicate_numbers(self) -> dict:
+        return await asyncio.to_thread(self.sync.repair_duplicate_numbers)
+
+    @staticmethod
+    def _format_duplicate_repair_report(report: dict) -> str:
+        if not report.get("ok"):
+            return str(report.get("error") or "编号冲突修复失败，请检查状态。")
+        count = int(report.get("renamed", 0))
+        if not count:
+            return "未发现重复数字编号，无需修改。"
+        scope = "本地与 GitHub" if report.get("remote") else "本地"
+        lines = [f"编号冲突修复完成：{scope}共修复 {count} 张，其他图片编号保持不变。"]
+        mapping = report.get("mapping", [])
+        lines.extend(f"{old} → {new}" for old, new in mapping[:20])
+        if len(mapping) > 20:
+            lines.append(f"另有 {len(mapping) - 20} 条修复记录。")
+        return "\n".join(lines)
+
     async def _normalize_gallery_tree(self) -> int:
         """Local-only compact normalizer used when Git synchronization is disabled."""
         report = await asyncio.to_thread(self._renumber_gallery_consistently_sync)
@@ -4467,6 +4504,7 @@ class Main(Star):
                     [
                         ("/去重图库", "扫描并删除重复图片，可追加分类名只清理单个分类"),
                         ("/导入图库", "重新扫描 gallery 并整理数字编号"),
+                        ("/修复编号冲突", "只修复重复编号，保留其他编号"),
                         ("/画廊检查", "只读检查配置、权限、远程连接和插件更新"),
                         ("/立即同步", "立即从远程仓库拉取新增图片；别名 /同步远程"),
                         ("/推送到远程", "快速推送本地新增或变更图片，已存在则跳过"),

@@ -16,6 +16,7 @@ try:
         IndexedImage,
         RenameStep,
         build_category_tree_delta_entries,
+        build_duplicate_renumber_plan,
         build_global_renumber_plan,
         build_renumbered_category_entries,
         compare_gallery_paths,
@@ -36,6 +37,7 @@ except ImportError:
         IndexedImage,
         RenameStep,
         build_category_tree_delta_entries,
+        build_duplicate_renumber_plan,
         build_global_renumber_plan,
         build_renumbered_category_entries,
         compare_gallery_paths,
@@ -1559,6 +1561,194 @@ class GallerySync:
             }
         finally:
             self.sync_lock.release()
+
+    def repair_duplicate_numbers(self) -> dict:
+        """Repair only duplicate numeric IDs, without rebuilding the full image index."""
+        if not self.sync_lock.acquire(blocking=False):
+            return {"ok": False, "error": "已有同步任务正在运行，请稍后重试。"}
+        try:
+            with self.gallery_write_lock, self.mutation_lock:
+                return self._repair_duplicate_numbers_locked()
+        except Exception as exc:
+            self._error(f"[Gallery] 修复编号冲突失败：{exc}")
+            return {"ok": False, "error": f"修复编号冲突失败：{exc}；请检查本地与远端状态。"}
+        finally:
+            self.sync_lock.release()
+
+    def _repair_duplicate_numbers_locked(self) -> dict:
+        remote_mode = bool(self.git_sync_enabled)
+        def fail(message):
+            return {"ok": False, "error": message}
+
+        if remote_mode and self.remote.platform() != "github":
+            return fail("开启 Git 同步时，修复编号冲突仅支持 GitHub；本次未修改文件。")
+        local_paths = [
+            key for item in self.store.iter_image_files()
+            if (key := self.store.hash_index_key(item))
+        ]
+        if any(Path(path).name.startswith(".airi-renumber-") for path in local_paths):
+            return fail("发现未完成的临时改名文件，请先恢复文件再修复编号冲突。")
+
+        occupied = {}
+        head_sha = base_tree_sha = ""
+        if remote_mode:
+            head = self.remote.get_head_commit_and_tree()
+            if not head:
+                return fail("无法确认 GitHub 分支状态，本次未修改文件。")
+            head_sha, base_tree_sha = head
+            tree = self.remote.list_tree_at(base_tree_sha)
+            if tree is None:
+                return fail("GitHub tree 不可用或被截断，本次未修改文件。")
+            occupied = {str(entry.get("path", "")): entry for entry in tree}
+            remote_paths = [
+                path for path, entry in occupied.items()
+                if entry.get("type") == "blob"
+                and is_remote_gallery_image_path(path, self.image_suffixes)
+                and len(path.split("/")) == 3
+            ]
+            diff = compare_gallery_paths(local_paths, remote_paths)
+            if not diff.is_clean:
+                return fail("本地与 GitHub 图片集合尚未一致，请先检查同步差异。\n"
+                            + format_gallery_path_difference(diff))
+
+        plan = build_duplicate_renumber_plan(local_paths, self.image_suffixes)
+        report = {"ok": True, "renamed": len(plan), "remote": remote_mode,
+                  "mapping": [(step.source, step.target) for step in plan]}
+        if not plan:
+            return report
+
+        root = self.store.gallery_root.parent.resolve()
+        source_shas = {}
+        changes = []
+        # Verify only the actual files to be renamed. Unrelated content conflicts
+        # remain untouched, and existing image blobs are reused in GitHub.
+        for step in plan:
+            source = root / step.source
+            target = root / step.target
+            if (resolve_gallery_local_path(root, step.source) != source
+                    or resolve_gallery_local_path(root, step.target) != target
+                    or source.is_symlink() or not source.is_file()
+                    or target.exists() or target.is_symlink()):
+                return fail(f"本地源文件不安全或目标已被占用：{step.source} → {step.target}")
+            if remote_mode:
+                entry = occupied.get(step.source, {})
+                sha = git_blob_sha(source.read_bytes())
+                if (entry.get("type") != "blob"
+                        or entry.get("mode") not in {"100644", "100755"}
+                        or entry.get("sha") != sha or step.target in occupied):
+                    return fail(f"待修复图片的远端内容不一致或目标已占用：{step.source}；请先处理该同步冲突。")
+                source_shas[step.source] = sha
+                changes.append({"path": step.target, "mode": entry["mode"], "type": "blob", "sha": sha})
+                changes.append({"path": step.source, "mode": entry["mode"], "type": "blob", "sha": None})
+
+        commit_sha = ""
+        if remote_mode:
+            entry = occupied.get(self.manifest_path, {})
+            if entry.get("type") != "blob":
+                return fail("缺少 GitHub 感知索引，请先检查同步状态。")
+            raw = self.remote.get_github_blob(str(entry.get("sha", "")))
+            if raw is None or git_blob_sha(raw) != entry.get("sha"):
+                return fail("GitHub 感知索引读取失败或已变化，本次未修改文件。")
+            try:
+                manifest = json.loads(raw.decode("utf-8"))
+                if not isinstance(manifest, dict) or manifest.get("algorithm") != self.manifest_algorithm:
+                    raise ValueError("感知索引算法不一致")
+                files = manifest.get("files")
+                if not isinstance(files, dict):
+                    raise ValueError("感知索引格式无效")
+                for step in plan:
+                    item = files.get(step.source)
+                    if not isinstance(item, dict) or not item.get("perceptual_hash") or step.target in files:
+                        raise ValueError(f"源索引缺失或目标索引已占用：{step.source}")
+                    files[step.target] = files.pop(step.source)
+                payload = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            except (UnicodeError, ValueError, TypeError) as exc:
+                return fail(f"无法安全更新感知索引：{exc}")
+            manifest_sha = self.remote.create_github_blob(payload)
+            if not manifest_sha:
+                return fail("创建感知索引 blob 失败，本地未修改。")
+            changes.append({"path": self.manifest_path, "mode": "100644", "type": "blob", "sha": manifest_sha})
+            tree_sha = self.remote.create_github_tree(base_tree_sha, changes)
+            if not tree_sha:
+                return fail("创建 GitHub 编号修复 tree 失败，本地未修改。")
+            commit_sha = self.remote.create_github_commit(
+                f"Repair {len(plan)} duplicate gallery image IDs", tree_sha, head_sha
+            )
+            if not commit_sha:
+                return fail("创建 GitHub 编号修复 commit 失败，本地未修改。")
+
+        # Revalidate after network IO before any local rename.
+        for step in plan:
+            source, target = root / step.source, root / step.target
+            if (resolve_gallery_local_path(root, step.source) != source
+                    or resolve_gallery_local_path(root, step.target) != target
+                    or not source.is_file() or source.is_symlink()
+                    or target.exists() or target.is_symlink()
+                    or (remote_mode and git_blob_sha(source.read_bytes()) != source_shas[step.source])):
+                return fail(f"修复准备期间文件发生变化：{step.source}，本地未修改。")
+        staged = self.stage_local_renumber(plan)
+
+        def restore():
+            # Never overwrite an unexpectedly recreated original or discard a temporary image.
+            for temp, source, _ in reversed(staged):
+                if temp.exists() and not source.exists() and not source.is_symlink():
+                    try:
+                        temp.replace(source)
+                    except OSError:
+                        pass
+            return not any(temp.exists() for temp, _, _ in staged)
+
+        if remote_mode:
+            try:
+                if self.remote.get_github_head_sha() != head_sha:
+                    reason = "GitHub HEAD 已变化"
+                else:
+                    self.remote.ref_update_outcome = None
+                    if self.remote.update_github_ref(commit_sha):
+                        reason = ""
+                    elif (self.remote.ref_update_outcome == "uncertain"
+                          and self.remote.get_github_head_sha() == commit_sha):
+                        reason = ""
+                    else:
+                        reason = "GitHub ref 更新未确认，请先核对远端与本地状态，不要直接重试"
+            except Exception as exc:
+                reason = f"GitHub ref 状态未确认（{type(exc).__name__}），请先核对两端状态"
+            if reason:
+                return fail(reason + ("；本地临时改名已回滚。" if restore()
+                                      else "；部分临时文件已保留，请人工恢复。"))
+
+        try:
+            self.finish_local_renumber(staged)
+        except Exception as exc:
+            if not remote_mode:
+                # In local-only mode undo already finalized paths as well.
+                for temp, source, target in reversed(staged):
+                    if not temp.exists() and target.is_file() and not source.exists() and not source.is_symlink():
+                        try:
+                            target.replace(source)
+                        except OSError:
+                            pass
+            restore()
+            return fail(f"本地落盘失败：{exc}；未删除任何临时图片，请检查文件"
+                        + ("并核对 GitHub 状态。" if remote_mode else "。"))
+
+        # Stale index entries at an otherwise unoccupied target must not override
+        # the source metadata during remapping.
+        with self.store.hash_index_lock:
+            for step in plan:
+                self.store.hash_index.pop(step.target, None)
+        for step in plan:
+            self.remote.sha_cache.pop(step.target, None)
+        self.remap_renumber_state(plan, save=not remote_mode)
+        if remote_mode:
+            for step in plan:
+                sha = source_shas[step.source]
+                self.remote.sha_cache[step.target] = sha
+                self.store.remember_verified_remote_content(
+                    step.target, (root / step.target).read_bytes(), sha, save=False
+                )
+            self.store.save_hash_index()
+        return report
 
     def startup_sync(self) -> None:
         """Run startup pull and seed an empty remote from the local gallery."""

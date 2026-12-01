@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.11-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.12-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -182,6 +182,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | `/去重图库` | 扫描并删除图库中重复图片，保留每个分类内首次出现的文件 |
 | `/去重图库 <分类>` / `/去重 <分类>` | 只清理指定分类中的重复图片 |
 | `/导入图库` | 重新扫描图库并整理编号 |
+| `/修复编号冲突` | 只修复重复数字编号，保留其他编号 |
 | `/画廊检查` | 只读检查配置、权限、远程连接和插件更新 |
 
 > QQ/聊天中的 `/上传<分类>` 会对超过 20 MiB 的静态图片尝试自动压缩，优先控制在 10 MiB 以内；小图保持原样，动图不会被压成单帧。压缩后仍执行 50 MiB 单图大小与 8000 万像素限制；压缩不可用时回退原图并按原规则校验，超过限制的图片仍会跳过。
@@ -383,6 +384,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | `/去重图库` | 管理员 | 清理全部分类中的重复图片 |
 | `/去重图库 <分类>` / `/去重 <分类>` | 管理员 | 清理指定分类中的重复图片 |
 | `/导入图库` | 管理员 | 用同一映射把本地与 GitHub 全图库重排为连续的 1..N；Git 不可用时不执行单端重排 |
+| `/修复编号冲突` | 管理员 | 仅将重复编号的多余图片移动至当前最大编号之后，其他编号不变；GitHub 同步模式原子提交，本地模式仅改本地 |
 | `/立即同步` / `/同步远程` | 管理员 | 拉取远端变更；同路径本地文件已修改时会保留本地内容并报告冲突 |
 | `/推送` | 管理员 | 快速推送本地新增或变更图片，已存在则跳过 |
 | `/取消推送` | 管理员 | 取消正在进行的批量推送 |
@@ -416,6 +418,11 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.12
+- 新增管理员命令 `/修复编号冲突`：同一数字编号保留按相对路径排序的第一张，其余图片分配当前最大编号后的新编号，保留图片分类、后缀、内容及其他编号。
+- GitHub 模式固定远端 tree，只校验待改名图片内容，复用原有 image blob 并以一次增量 tree 提交更新路径与感知索引，无需全图库重编号或重新计算全量图片哈希。
+- 双端路径不一致、待修复图片内容冲突、目标被占用时安全取消；提交失败时恢复本地临时改名，未确认的 ref 状态需核对后再处理。
+
 ### v2.12.11
 - 修复 AstrBot 沙箱 iframe 内“保留本地 / 保留 GitHub”点击无响应：使用页面内确认弹窗，保留确认文字和双方备份机制，并显示处理进度及失败原因。
 - 冲突检查复用已验证的 Git Blob 哈希索引，未变更且与远端一致的图片不再读取原文件；变化或未索引的文件仍重新读取并校验。

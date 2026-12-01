@@ -271,3 +271,132 @@ def test_renumber_remote_success_finishes_local_only_after_remote_commit(tmp_pat
     assert "gallery/airi/1.png" in store.hash_index
     assert "gallery/airi/2.png" not in store.hash_index
     assert remote.sha_cache["gallery/airi/1.png"] == git_blob_sha(b"image")
+
+
+def _duplicate_fixture(tmp_path, *, enabled=True):
+    import json
+
+    sync, store, remote = _sync(tmp_path, enabled=enabled)
+    contents = {
+        "gallery/a/3.png": b"keep",
+        "gallery/b/003.png": b"move",
+        "gallery/c/9.png": b"unaffected",
+        "gallery/c/named.png": b"named",
+    }
+    for path, content in contents.items():
+        _write_image(store, path, content)
+        store.hash_index[path] = {"hash": content.hex(), "category": path.split("/")[1]}
+    manifest = {
+        "version": 1, "algorithm": MANIFEST_ALGORITHM, "custom": {"preserved": True},
+        "files": {p: {"perceptual_hash": "0011223344556677", "extra": p} for p in contents},
+    }
+    raw_manifest = json.dumps(manifest).encode()
+    tree = [
+        {"path": p, "type": "blob", "mode": "100644", "sha": git_blob_sha(c)}
+        for p, c in contents.items()
+    ] + [
+        {"path": MANIFEST_PATH, "type": "blob", "mode": "100644", "sha": git_blob_sha(raw_manifest)}
+    ]
+    remote.get_head_commit_and_tree = Mock(return_value=("head", "tree"))
+    remote.list_tree_at = Mock(return_value=tree)
+    remote.get_github_blob = Mock(return_value=raw_manifest)
+    remote.create_github_blob = Mock(return_value="manifest-new")
+    remote.create_github_tree = Mock(return_value="tree-new")
+    remote.create_github_commit = Mock(return_value="commit-new")
+    remote.get_github_head_sha = Mock(return_value="head")
+    remote.update_github_ref = Mock(return_value=True)
+    return sync, store, remote, tree, manifest
+
+
+def test_duplicate_repair_preserves_all_other_ids_and_reuses_remote_blob(tmp_path):
+    import json
+
+    sync, store, remote, tree, manifest = _duplicate_fixture(tmp_path)
+    # Unrelated same-path content conflict must not block targeted repair.
+    _write_image(store, "gallery/c/9.png", b"local version")
+    result = sync.repair_duplicate_numbers()
+    assert result["ok"] and result["renamed"] == 1
+    assert result["mapping"] == [("gallery/b/003.png", "gallery/b/10.png")]
+    assert (store.gallery_root / "a/3.png").read_bytes() == b"keep"
+    assert (store.gallery_root / "b/10.png").read_bytes() == b"move"
+    assert not (store.gallery_root / "b/003.png").exists()
+    assert (store.gallery_root / "c/9.png").read_bytes() == b"local version"
+    assert (store.gallery_root / "c/named.png").read_bytes() == b"named"
+    assert "gallery/b/10.png" in store.hash_index
+    assert "gallery/b/003.png" not in store.hash_index
+    sync.ensure_perceptual_index.assert_not_called()
+    remote.create_github_tree.assert_called_once()
+    base, changes = remote.create_github_tree.call_args.args
+    assert base == "tree"
+    assert {e["path"]: e["sha"] for e in changes} == {
+        "gallery/b/003.png": None, "gallery/b/10.png": git_blob_sha(b"move"),
+        MANIFEST_PATH: "manifest-new",
+    }
+    expected = manifest["files"].pop("gallery/b/003.png")
+    manifest["files"]["gallery/b/10.png"] = expected
+    assert json.loads(remote.create_github_blob.call_args.args[0]) == manifest
+    remote.update_github_ref.assert_called_once_with("commit-new")
+
+
+def test_duplicate_repair_local_only_and_idempotent(tmp_path):
+    sync, store, remote, _, _ = _duplicate_fixture(tmp_path, enabled=False)
+    assert sync.repair_duplicate_numbers()["renamed"] == 1
+    assert sync.repair_duplicate_numbers()["renamed"] == 0
+    assert (store.gallery_root / "b/10.png").read_bytes() == b"move"
+    remote.get_head_commit_and_tree.assert_not_called()
+    sync.ensure_perceptual_index.assert_not_called()
+
+
+def test_duplicate_repair_refuses_changed_source_or_missing_path(tmp_path):
+    for case in ("content", "path"):
+        sync, store, remote, tree, _ = _duplicate_fixture(tmp_path / case)
+        if case == "content":
+            _write_image(store, "gallery/b/003.png", b"local changed")
+        else:
+            tree.pop(2)
+        assert not sync.repair_duplicate_numbers()["ok"]
+        assert (store.gallery_root / "b/003.png").exists()
+        assert not (store.gallery_root / "b/10.png").exists()
+        remote.create_github_blob.assert_not_called()
+        remote.update_github_ref.assert_not_called()
+
+
+def test_duplicate_repair_tree_failure_and_ref_rejection_do_not_rename(tmp_path):
+    for case in ("tree", "ref", "head"):
+        sync, store, remote, _, _ = _duplicate_fixture(tmp_path / case)
+        if case == "tree":
+            remote.create_github_tree.return_value = None
+        elif case == "ref":
+            remote.update_github_ref.return_value = False
+        else:
+            remote.get_github_head_sha.return_value = "changed"
+        assert not sync.repair_duplicate_numbers()["ok"]
+        assert (store.gallery_root / "b/003.png").read_bytes() == b"move"
+        assert not (store.gallery_root / "b/10.png").exists()
+        assert not list(store.gallery_root.rglob(".airi-renumber-*"))
+
+
+def test_duplicate_repair_uncertain_ref_verifies_commit(tmp_path):
+    sync, store, remote, _, _ = _duplicate_fixture(tmp_path)
+    remote.get_github_head_sha.side_effect = ["head", "commit-new"]
+    def uncertain(_):
+        remote.ref_update_outcome = "uncertain"
+        return False
+    remote.update_github_ref.side_effect = uncertain
+    assert sync.repair_duplicate_numbers()["ok"]
+    assert (store.gallery_root / "b/10.png").read_bytes() == b"move"
+    remote.update_github_ref.assert_called_once()
+
+
+def test_duplicate_repair_busy_or_remote_target_directory(tmp_path):
+    sync, store, remote, tree, _ = _duplicate_fixture(tmp_path)
+    sync.sync_lock.acquire()
+    try:
+        assert not sync.repair_duplicate_numbers()["ok"]
+    finally:
+        sync.sync_lock.release()
+    remote.get_head_commit_and_tree.assert_not_called()
+    tree.append({"path": "gallery/b/10.png", "type": "tree", "mode": "040000", "sha": "occupied"})
+    assert not sync.repair_duplicate_numbers()["ok"]
+    remote.create_github_blob.assert_not_called()
+    assert (store.gallery_root / "b/003.png").exists()

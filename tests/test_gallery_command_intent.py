@@ -140,3 +140,31 @@ def test_registered_command_handlers_do_not_upgrade_chat_to_slash(handler, messa
     event = SimpleNamespace(message_str=message)
     asyncio.run(method(plugin, event))
     assert seen == [message]
+
+
+def test_duplicate_number_repair_requires_explicit_slash():
+    parse_action = compile_main_methods("_parse_action")["_parse_action"]
+    assert parse_action(plugin_stub(), "/修复编号冲突") == ("repair_duplicate_numbers", None)
+    assert parse_action(plugin_stub(), "修复编号冲突") is None
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_duplicate_number_repair_admin_only(allowed):
+    from unittest.mock import AsyncMock, Mock
+
+    handler = compile_main_methods("cmd_repair_duplicate_numbers")["cmd_repair_duplicate_numbers"]
+    result = {"ok": True, "renamed": 1, "mapping": [("a/1.png", "a/2.png")]}
+    plugin = SimpleNamespace(
+        _event_gallery_command_text=lambda _: "/修复编号冲突",
+        _is_allowed=lambda _: allowed,
+        _repair_duplicate_numbers=AsyncMock(return_value=result),
+        _format_duplicate_repair_report=Mock(return_value="修复完成"),
+    )
+    event = SimpleNamespace(send=AsyncMock(), plain_result=lambda text: text, stop_event=Mock())
+    asyncio.run(handler(plugin, event))
+    if allowed:
+        plugin._repair_duplicate_numbers.assert_awaited_once()
+        assert event.send.await_args.args == ("修复完成",)
+    else:
+        plugin._repair_duplicate_numbers.assert_not_awaited()
+        assert event.send.await_args.args == ("没有权限执行此操作。",)
