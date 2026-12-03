@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.13-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.14-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -77,7 +77,7 @@
 
 - `/查看画廊`：查看全部分类，先找到想看的角色或主题。
 - `看看<分类>`：随机发送该分类的一张图片或表情包。
-- `看看<分类> N`：一次随机发送 N 张图片。
+- `看看<分类> N`：一次随机发送 N 张图片。连续单张查看同一分类时，智能提示会推荐多图命令和 `/画廊帮助`。
 - `看全部<分类>`：生成分类总览图，按编号挑选图片。
 - `看看123`：直接查看编号为 123 的图片。
 - `看随机图片` / `看随机图片 N`：从分类名含「图片」的所有分类里随机取图（例如「图片」「airi图片」「其他图片」），默认 1 张，数量上限与其他看图命令一致。
@@ -318,6 +318,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | `view_command_mode` | string | `no_prefix` | 浏览命令触发模式：`no_prefix`（看看xxx）或 `prefix`（/看看xxx） |
 | `view_multiple_mode` | string | `single` | 多图发送模式：`single`（单条消息）或 `forward`（合并转发） |
 | `view_multiple_max` | int | `10` | 看看多张的最大数量（范围 1~50），LLM 工具也受此限制 |
+| `view_hint_enabled` | bool | `true` | 智能看图提示；同一会话内同一用户 30 秒内连续 3 次看同一分类的单张图时提醒多图用法，30 分钟冷却 |
 | `view_all_collage_compress` | bool | `false` | 是否压缩看全部拼图 |
 | `view_all_collage_scale` | float | `0.85` | 看全部拼图压缩比例（`0.5`~`1.0`） |
 | `upload_token` | string | `""` | 公开上传密钥；留空时公开上传默认关闭，配置非空密钥后才允许外部写入 |
@@ -418,6 +419,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.14
+
+- **智能看图引导**：默认开启。同一用户在同一会话内 30 秒内连续 3 次成功单张查看同一分类时，正常发图后附带多图命令（如 `看mfy 5`）及 `/画廊帮助`，保留用户输入的昵称和前缀，适配实际图片数量及多图上限；同一用户在该会话内 30 分钟最多提示一次，内存统计，不涉及图床同步。可在插件配置中关闭。
+
 ### v2.12.13
 - 浏览命令兼容 `#123`、`＃123`、`#123-125`、`查看123`，井号是严格匹配整条数字编号或范围的独立快捷前缀；两种前缀模式均可使用。
 - 分类浏览支持 `查看<分类>`、`查看全部<分类>`、`查看所有<分类>`、`看看全部<分类>` 和 `看看所有<分类>`；无斜杠的分类浏览仍只匹配真实分类或昵称。

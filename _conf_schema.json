@@ -25,6 +25,12 @@
     "hint": "看看<分类> N、看随机图片 N 与抽表情 N 中 N 的最大值，范围 1~50，默认 10。LLM 工具发送数量也受此限制。",
     "default": 10
   },
+  "view_hint_enabled": {
+    "type": "bool",
+    "description": "智能看图提示",
+    "hint": "同一用户在同一会话内 30 秒内连续 3 次成功查看同一分类的单张图片时，提醒多图命令和 /画廊帮助；30 分钟内最多提醒一次。",
+    "default": true
+  },
   "llm_tool_enabled": {
     "type": "bool",
     "description": "启用 LLM 表情包工具",

@@ -128,6 +128,11 @@ try:
 except ImportError:
     from gallery_upload_once import UploadOnceGuard
 
+try:
+    from .gallery_view_hints import ViewHintTracker
+except ImportError:
+    from gallery_view_hints import ViewHintTracker
+
 
 try:
     from .gallery_store import GalleryStore
@@ -283,7 +288,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.13"
+CURRENT_PLUGIN_VERSION = "v2.12.14"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -499,6 +504,10 @@ class Main(Star):
             minimum=1,
             maximum=50,
         )
+        self.view_hint_enabled = coerce_strict_bool(
+            self.config.get("view_hint_enabled", True)
+        )
+        self._view_hint_tracker = ViewHintTracker()
         self.view_all_collage_compress = self._resolve_view_all_collage_compress()
         self.view_all_collage_scale = self._resolve_view_all_collage_scale()
         # 权限相关配置
@@ -3682,12 +3691,75 @@ class Main(Star):
             message = f"分类「{category}」目前没有图片，可以发送 /查看画廊 查看其他分类。"
         await event.send(event.plain_result(message))
 
+    def _view_hint_scope(self, event: AstrMessageEvent) -> tuple[str, str] | None:
+        """Require a stable sender and session; never group unidentified users."""
+        try:
+            sender = str(event.get_sender_id() or "").strip()
+            session = event_session_key(event)
+            if sender and session and not session.startswith("event:"):
+                return session, sender
+        except Exception:
+            pass
+        return None
+
+    def _reset_view_hint_streak(self, event: AstrMessageEvent) -> None:
+        if not getattr(self, "view_hint_enabled", False):
+            return
+        scope = self._view_hint_scope(event)
+        if scope is not None:
+            self._view_hint_tracker.reset(scope)
+
+    async def _maybe_send_view_hint(
+        self, event: AstrMessageEvent, category: str, image_count: int
+    ) -> None:
+        """Teach batch viewing without impacting the original image response."""
+        if not getattr(self, "view_hint_enabled", False):
+            return
+        try:
+            scope = self._view_hint_scope(event)
+            if scope is None:
+                return
+            limit = min(self.view_multiple_max, image_count)
+            if limit < 2:
+                self._view_hint_tracker.reset(scope)
+                return
+            raw_id = getattr(getattr(event, "message_obj", None), "message_id", None)
+            message_id = str(raw_id).strip() if raw_id is not None else None
+            if message_id in ("", "0", "None"):
+                message_id = None
+            if not self._view_hint_tracker.record(scope, category, message_id):
+                return
+
+            count = min(5, limit)
+            # Reuse the actual alias and prefix the user already knows. Validate
+            # the suggested command with the same parser before advertising it.
+            original = self._event_gallery_command_text(event).strip()
+            command = f"{original} {count}"
+            expected = ("view_multiple", (category, count))
+            parsed = self._parse_action(command)
+            if parsed != expected:
+                command = f"{self._view_command_prefix()}看{category} {count}"
+                parsed = self._parse_action(command)
+            if parsed == expected:
+                message = (
+                    f"小提示～发送「{command}」就可以一次随机看 {count} 张图片哦！"
+                    f"数量可以自行调整，这个分类最多一次看 {limit} 张。"
+                    "更多用法请发送 /画廊帮助。"
+                )
+            else:
+                message = "小提示～画廊支持一次查看多张图片，更多用法请发送 /画廊帮助。"
+            await event.send(event.plain_result(message))
+        except Exception as exc:
+            # Optional advice must not make an already successful browse fail.
+            logger.debug(f"[画廊提示] 跳过提示：{type(exc).__name__}")
+
     async def _handle_view_category(self, event: AstrMessageEvent, category: str):
         images = self._iter_category_images(category)
         if not images:
             await self._notify_unavailable_view_category(event, category)
             return
         await event.send(event.image_result(str(random.choice(images))))
+        await self._maybe_send_view_hint(event, category, len(images))
 
     async def _handle_view_all_category(self, event: AstrMessageEvent, category: str):
         images = self._iter_category_images(category)
@@ -3718,6 +3790,8 @@ class Main(Star):
             await self._send_as_forward(event, sats)
         else:
             await self._send_as_single(event, sats)
+        if count > 1:
+            self._reset_view_hint_streak(event)
 
     async def _handle_random_category_images(self, event: AstrMessageEvent, count: int):
         """从分类名含「图片」的所有图片中均匀随机抽取，不重复。"""
