@@ -164,17 +164,27 @@ def should_handle_gallery_category_view(
     return False
 
 
+_VIEW_RANGE_SEPARATOR = r"[-~～—–－−到至]"
+_HORIZONTAL_SPACE = r"[^\S\r\n]*"
+
+
 def match_view_command(normalized: str, *, use_prefix: bool) -> re.Match[str] | None:
-    if use_prefix:
-        return re.match(r"^/看(?:看)?\s*(.+)$", normalized)
-    # Default no-prefix mode accepts explicit '/' too; prefix mode remains strict.
-    return re.match(r"^/?看(?:看)?\s*(.+)$", normalized)
+    # A standalone hash is an explicit read-only prefix in either mode.
+    # Require an entire numeric target so hashtags and normal chat stay untouched.
+    gap = _HORIZONTAL_SPACE
+    shortcut = re.fullmatch(
+        rf"/?([#＃]{gap}\d+(?:{gap}{_VIEW_RANGE_SEPARATOR}{gap}(?:[#＃]{gap})?\d+)?)",
+        normalized,
+    )
+    if shortcut:
+        return shortcut
+    prefix = "/" if use_prefix else "/?"
+    return re.match(rf"^{prefix}(?:查看|看看|看)\s*(.+)$", normalized)
 
 
 def match_view_all_command(normalized: str, *, use_prefix: bool) -> re.Match[str] | None:
-    if use_prefix:
-        return re.match(r"^/(?:看全部|看所有)\s*(.+)$", normalized)
-    return re.match(r"^/?(?:看全部|看所有)\s*(.+)$", normalized)
+    prefix = "/" if use_prefix else "/?"
+    return re.match(rf"^{prefix}(?:查看|看看|看)\s*(?:全部|所有)\s*(.+)$", normalized)
 
 
 def extract_view_target(normalized: str, *, use_prefix: bool) -> str | None:
@@ -192,18 +202,23 @@ def extract_view_all_target(normalized: str, *, use_prefix: bool) -> str | None:
 
 
 def parse_view_target(target: str) -> tuple[str, object]:
-    range_match = re.match(r"^(\d+)\s*[-~～—–]\s*(\d+)$", target)
+    # Keep category names intact; only consume '#' and range separators when
+    # the complete target has numeric syntax.
+    range_match = re.fullmatch(
+        rf"(?:[#＃]\s*)?(\d+)\s*{_VIEW_RANGE_SEPARATOR}\s*(?:[#＃]\s*)?(\d+)",
+        target,
+    )
     if range_match:
         return "range", (int(range_match.group(1)), int(range_match.group(2)))
 
-    many_match = re.match(r"^(.+?)\s+(\d+)$", target)
-    if many_match:
-        category = many_match.group(1).strip()
-        count = int(many_match.group(2)) if many_match.group(2).isdigit() else 1
-        return "multiple", (category, count)
+    number_match = re.fullmatch(r"(?:[#＃]\s*)?(\d+)", target)
+    if number_match:
+        return "number", int(number_match.group(1))
 
-    if target.isdigit():
-        return "number", int(target)
+    many_match = re.fullmatch(r"(.+?)\s+(\d+)(?:\s*张)?", target)
+    if many_match:
+        return "multiple", (many_match.group(1).strip(), int(many_match.group(2)))
+
     return "category", target
 
 

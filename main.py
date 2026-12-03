@@ -283,7 +283,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.12"
+CURRENT_PLUGIN_VERSION = "v2.12.13"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -712,18 +712,16 @@ class Main(Star):
         await self.diagnostics.stop_background()
 
     def _event_gallery_command_text(self, event: AstrMessageEvent) -> str:
-        """Use the real user-entered / even after AstrBot strips wake prefixes.
+        """Preserve explicit / and numeric # prefixes removed by WakingCheck.
 
-        AstrBot's WakingCheck consumes the '/' wake prefix from
-        event.message_str before plugin handlers run. Prefix-only gallery
-        commands must inspect the preserved event.message_obj.message_str.
-        Never synthesize '/' for ordinary chat or @Bot messages.
+        Use the original message when it starts with an explicit gallery
+        prefix, including fullwidth #. Never synthesize a prefix for chat.
         """
         processed = self._strip_at_prefix((event.message_str or "").strip())
         raw = getattr(getattr(event, "message_obj", None), "message_str", None)
         if isinstance(raw, str):
             original = self._strip_at_prefix(raw.strip())
-            if original.startswith("/"):
+            if original.startswith(("/", "#", "＃")):
                 return original
         return processed
 
@@ -875,8 +873,7 @@ class Main(Star):
             )
             await event.send(event.plain_result("画廊检查暂时无法完成，请稍后重试。"))
 
-    @filter.command("看看")
-    @filter.command("看")
+    @filter.command("看", alias={"看看", "查看"})
     async def cmd_look(self, event: AstrMessageEvent):
         """兼容性的展示命令占位，用于在 AstrBot 命令列表中显示 `/看看` 前缀形式。"""
         # 使用原始消息解析，避免将普通聊天自动补成 '/看看' 命令。
@@ -885,7 +882,7 @@ class Main(Star):
         if action and action[0] == "view_category":
             await self._handle_view_category(event, str(action[1]))
 
-    @filter.command("看随机图片")
+    @filter.command("看随机图片", alias={"查看随机图片"})
     async def cmd_random_category_images(self, event: AstrMessageEvent):
         """只从分类名含「图片」的分类中随机看图，沿用看图前缀模式。"""
         text = self._event_gallery_command_text(event)
@@ -1512,7 +1509,7 @@ class Main(Star):
             event.plain_result("已取消本地删除推送清单。" if removed else "当前没有待确认的删除清单。")
         )
 
-    @filter.command("看全部")
+    @filter.command("看全部", alias={"看所有", "查看全部", "查看所有", "看看全部", "看看所有"})
     async def cmd_view_all(self, event: AstrMessageEvent):
         """注册 `/看全部` 命令并展示分类总览（需要带参数）。"""
         text = self._event_gallery_command_text(event)
@@ -2822,11 +2819,11 @@ class Main(Star):
                     "",
                     "常用命令：",
                     "- /查看画廊：查看所有分类，先找到想看的角色或主题",
-                    f"- {prefix}看看<分类>：随机发送该分类的一张图片或表情包",
-                    f"- {prefix}看看<分类> N：随机发送 N 张；分类和数字之间要有空格，最多 {self.view_multiple_max} 张",
-                    f"- {prefix}看全部<分类>：生成该分类总览图，方便按编号挑选",
-                    f"- {prefix}看看123：直接查看编号为 123 的图片",
-                    f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张",
+                    f"- {prefix}看看<分类>：随机发送一张；也可用 {prefix}查看<分类>",
+                    f"- {prefix}看看<分类> N：随机发送 N 张；例如 {prefix}查看分类 3张，最多 {self.view_multiple_max} 张",
+                    f"- {prefix}看全部<分类>：分类总览，也可用 {prefix}查看全部<分类>",
+                    f"- {prefix}看看123 或 #123：直接查看指定编号；#123-125 连续查看",
+                    f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，支持 {prefix}查看随机图片3张，默认 1 张，最多 {self.view_multiple_max} 张",
                      f"- /抽表情 N：从全图库随机抽取 N 张；不写数字默认 1 张，最多 {self.view_multiple_max} 张",
                     "- /看最近上传 N：查看最近上传的图片；不写数字默认 10 张",
                     "- /查看贡献：QQ 群或私聊查询自己累计贡献的图片数量",
@@ -2846,14 +2843,14 @@ class Main(Star):
                 "- /airi_gallery、/画廊帮助、/图库帮助：查看简洁版帮助",
                 "- /画廊帮助详细：查看完整帮助",
                 f"- /查看画廊、/分类列表：以图片卡片形式查看当前已创建的分类",
-                f"- {prefix}看看<分类>：从 gallery/<分类>/ 中随机发送一张图片或表情包",
-                f"- {prefix}看看<分类> N：从 gallery/<分类>/ 中随机发送 N 张图片或表情包，最多 {self.view_multiple_max} 张",
-                f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张",
-                 f"- /抽表情：从全图库随机抽取 1 张图片或表情包，可追加数字 N，最多 {self.view_multiple_max} 张",
-                f"- {prefix}看全部<分类>：生成分类总览图，并为每张图标注序号",
-                f"- {prefix}看看123：发送编号为 123 的图片或表情包",
-                f"- {prefix}看100-110：按编号范围查看 100 到 110 的图片或表情包，最多 {VIEW_RANGE_MAX} 张",
-                "- /看最近上传：查看最近上传的 10 张图片，可追加数字 N（快捷：/看最近）",
+                f"- {prefix}看看<分类> / {prefix}查看<分类>：随机发送一张图片或表情包",
+                f"- {prefix}看看<分类> N：随机发送 N 张，支持 3张 或 3 张，最多 {self.view_multiple_max} 张",
+                f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，支持 {prefix}查看随机图片3张，默认 1 张，最多 {self.view_multiple_max} 张",
+                 f"- /抽表情：全图库随机抽取，支持 /抽表情3张，默认 1 张，最多 {self.view_multiple_max} 张",
+                f"- {prefix}看全部<分类> / {prefix}查看全部<分类> / {prefix}查看所有<分类>：生成分类总览图",
+                f"- {prefix}看看123 / {prefix}查看123 / #123：发送编号为 123 的图片；# 为独立数字快捷前缀",
+                f"- {prefix}看100-110 / {prefix}看100 - 110 / #100-110：按编号范围查看，支持 至、到、～，最多 {VIEW_RANGE_MAX} 张",
+                "- /看最近上传：默认 10 张，支持 /看最近、查看最近上传 5张",
                 "- /昵称列表：以图片形式查看当前分类昵称映射",
                 "",
                 "内容管理：",
@@ -2887,7 +2884,7 @@ class Main(Star):
                 "- /取消推送：取消正在进行的批量推送",
                 "",
                 "说明：",
-                f"- 当前浏览命令模式：{'前缀 /' if self.view_command_mode == MODE_PREFIX else '无前缀'}",
+                f"- 当前浏览命令模式：{'前缀 /' if self.view_command_mode == MODE_PREFIX else '无前缀'}；#纯数字快捷方式始终可用",
                 f"- 多图发送模式：{'合并转发' if self.view_multiple_mode == 'forward' else '单条消息'}",
                 f"- 本地数据目录：data/plugin_data/{PLUGIN_NAME}/gallery",
                 "- 子文件夹名就是分类名，文件名会自动保持为数字序号",
@@ -3003,12 +3000,20 @@ class Main(Star):
         normalized = text.strip()
         # 快捷命令替换：/sz → /上传，/看最近 → /看最近上传 等
         normalized = self._replace_command_aliases(normalized)
-        # 浏览命令在 no_prefix 模式兼容有/无斜杠；prefix 模式只接受斜杠。
+        # 浏览词语命令遵循前缀模式；纯数字 # 是独立的显式只读快捷前缀。
         # 管理类命令固定使用 '/' 前缀，避免和普通聊天文本冲突。
         if normalized == "/画廊帮助详细":
             return "help_detail", None
         if normalized in {"/airi_gallery", "/画廊帮助", "/图库帮助"}:
             return "help", None
+
+        if normalized in {"/分类列表", "/查看画廊"}:
+            return "list_categories", None
+
+        # These have their own registered handlers; never interpret them as
+        # a category named 贡献 or 画廊 after adding 查看 as a view alias.
+        if normalized in {"查看画廊", "查看贡献", "/查看贡献"}:
+            return None
 
         if normalized == "/导入图库":
             return "import", None
@@ -3061,13 +3066,14 @@ class Main(Star):
         if normalized == "/取消推送":
             return "cancel_push", None
 
-        draw_match = re.match(r"^/抽表情(?:\s+(.+))?$", normalized)
+        draw_match = re.fullmatch(r"/抽表情(?:\s+(.+)|(\d+(?:\s*张)?))?", normalized)
         if draw_match:
-            tail = (draw_match.group(1) or "").strip()
+            tail = (draw_match.group(1) or draw_match.group(2) or "").strip()
             if not tail:
                 return "random_draw", 1
-            if tail.isdigit():
-                return "random_draw", int(tail)
+            count_match = re.fullmatch(r"(\d+)(?:\s*张)?", tail)
+            if count_match:
+                return "random_draw", int(count_match.group(1))
             return "random_draw_invalid", None
 
         create_match = re.match(r"^/创建\s*(.+)$", normalized)
@@ -3088,37 +3094,35 @@ class Main(Star):
         if delete_action is not None:
             return delete_action
 
-        # /看最近上传 或 /看最近上传 N（兼容无前缀）
-        recent_match = re.match(r"^(?:/)?看最近上传(?:\s+(\d+))?$", normalized)
+        # Recent uploads retain their existing optional / prefix and accept 查看,
+        # compact counts and the optional 张 suffix.
+        recent_match = re.fullmatch(
+            r"/?(?:查看|看)最近(?:上传)?(?:\s*(\d+)(?:\s*张)?)?", normalized
+        )
         if recent_match:
             count = int(recent_match.group(1)) if recent_match.group(1) else 10
             count = max(1, min(count, 50))
             return "view_recent", count
 
-        # 看最近（快捷命令，兼容无前缀）
-        recent_short_match = re.match(r"^(?:/)?看最近(?:\s+(\d+))?$", normalized)
-        if recent_short_match:
-            count = int(recent_short_match.group(1)) if recent_short_match.group(1) else 10
-            count = max(1, min(count, 50))
-            return "view_recent", count
-
-        # 固定短语优先于通用「看<分类>」；prefix 模式要求 /。
+        # Fixed phrases take precedence over category views.
         random_image_match = re.fullmatch(
-            r"/看随机图片(?:\s+(.*))?"
+            r"/(?:查看|看)随机图片(?:\s+(.*)|(\d+(?:\s*张)?))?"
             if getattr(self, "view_command_mode", "no_prefix") == "prefix"
-            else r"/?看随机图片(?:\s+(.*))?",
+            else r"/?(?:查看|看)随机图片(?:\s+(.*)|(\d+(?:\s*张)?))?",
             normalized,
         )
         if random_image_match:
-            tail = (random_image_match.group(1) or "").strip()
+            tail = (random_image_match.group(1) or random_image_match.group(2) or "").strip()
             if not tail:
                 return "random_category_images", 1
-            if tail.isdecimal():
-                return "random_category_images", int(tail)
-            return "random_category_images_invalid", None
-
-        if normalized == "/分类列表":
-            return "list_categories", None
+            count_match = re.fullmatch(r"(\d+)(?:\s*张)?", tail)
+            if count_match:
+                return "random_category_images", int(count_match.group(1))
+            # Preserve legacy feedback, but don't turn bare 查看随机图片 followed
+            # by arbitrary prose into an error message.
+            if normalized.startswith("/") or normalized.startswith("看随机图片"):
+                return "random_category_images_invalid", None
+            return None
 
         view_all_match = self._match_view_all_command(normalized)
         if view_all_match:
@@ -4464,13 +4468,13 @@ class Main(Star):
                     "浏览、编号检索和最近上传都在这里",
                     [
                         ("/查看画廊 / /分类列表", "以图片卡片形式查看所有分类"),
-                        (f"{self._view_command_prefix()}看看<分类>", "随机返回该分类的一张图片或表情包"),
-                        (f"{self._view_command_prefix()}看看<分类> N", f"随机返回 N 张，最多 {self.view_multiple_max} 张；分类和数字之间要有空格"),
+                        (f"{self._view_command_prefix()}看看<分类> / {self._view_command_prefix()}查看<分类>", "随机返回该分类的一张图片或表情包"),
+                        (f"{self._view_command_prefix()}看看<分类> N", f"随机返回 N 张，支持 3张 或 3 张，最多 {self.view_multiple_max} 张"),
                         (f"{self._view_command_prefix()}看随机图片 N", f"只从名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),
                          ("/抽表情 N", f"从全图库随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),
-                        (f"{self._view_command_prefix()}看全部<分类> / {self._view_command_prefix()}看所有<分类>", "生成该分类总览图，并标注每张图片编号"),
-                        (f"{self._view_command_prefix()}看看123", "按编号直接查看指定图片或表情包"),
-                        (f"{self._view_command_prefix()}看100-110", f"按编号范围连续查看，最多 {VIEW_RANGE_MAX} 张"),
+                        (f"{self._view_command_prefix()}看全部<分类> / {self._view_command_prefix()}看所有<分类>", "生成分类总览图；也支持 查看全部、查看所有、看看全部、看看所有"),
+                        (f"{self._view_command_prefix()}看看123 / #123", "按编号直接查看；#数字快捷前缀在两种模式均可用"),
+                        (f"{self._view_command_prefix()}看100-110 / #100-110", f"范围支持空格、至、到、～，最多 {VIEW_RANGE_MAX} 张"),
                         ("/看最近上传 N", "查看最近上传的图片；可省略 N，快捷 /看最近"),
                         ("/昵称列表", "查看当前分类昵称映射"),
                         ("/画廊帮助", "查看简洁版帮助；使用 /画廊帮助详细查看本页"),
@@ -4522,10 +4526,10 @@ class Main(Star):
                     "记住下面几条，就能找到并发送想要的图片",
                     [
                         ("/查看画廊", "查看所有分类，先找到想看的角色或主题"),
-                        (f"{prefix}看看<分类>", "随机发送该分类的一张图片或表情包"),
-                        (f"{prefix}看看<分类> N", f"随机发送 N 张；分类和数字之间要有空格，最多 {self.view_multiple_max} 张"),
-                        (f"{prefix}看全部<分类>", "生成该分类总览图，方便按编号挑选"),
-                        (f"{prefix}看看123", "直接发送编号为 123 的图片或表情包"),
+                        (f"{prefix}看看<分类> / {prefix}查看<分类>", "随机发送该分类的一张图片或表情包"),
+                        (f"{prefix}看看<分类> N", f"随机发送 N 张；例如 查看分类 3张，最多 {self.view_multiple_max} 张"),
+                        (f"{prefix}看全部<分类> / {prefix}查看全部<分类>", "生成该分类总览图，方便按编号挑选"),
+                        (f"{prefix}看看123 / #123", "按编号发送；#123-125 连续查看"),
                         (f"{prefix}看随机图片 N", f"名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),
                          ("/抽表情 N", f"从全图库随机抽取 N 张；不写数字默认 1 张，最多 {self.view_multiple_max} 张"),
                         ("/看最近上传 N", "查看最近上传的图片；不写数字默认 10 张"),
