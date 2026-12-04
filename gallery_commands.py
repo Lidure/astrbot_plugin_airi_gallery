@@ -201,7 +201,12 @@ def extract_view_all_target(normalized: str, *, use_prefix: bool) -> str | None:
     return match.group(1).strip()
 
 
-def parse_view_target(target: str) -> tuple[str, object]:
+def parse_view_target(
+    target: str,
+    *,
+    categories: Sequence[str] = (),
+    category_aliases: Mapping[str, str] | None = None,
+) -> tuple[str, object]:
     # Keep category names intact; only consume '#' and range separators when
     # the complete target has numeric syntax.
     range_match = re.fullmatch(
@@ -218,6 +223,25 @@ def parse_view_target(target: str) -> tuple[str, object]:
     many_match = re.fullmatch(r"(.+?)\s+(\d+)(?:\s*张)?", target)
     if many_match:
         return "multiple", (many_match.group(1).strip(), int(many_match.group(2)))
+
+    # Compact counts are ambiguous without the actual gallery catalog. Never
+    # guess a missing category or reinterpret a whole existing name/alias.
+    compact_match = re.fullmatch(r"(.+?)(\d+)(?:\s*张)?", target)
+    if compact_match and categories:
+        real_categories = {str(name).casefold() for name in categories}
+        known = real_categories | {
+            str(alias).casefold()
+            for alias, resolved in (category_aliases or {}).items()
+            if str(resolved).casefold() in real_categories
+        }
+        if target.casefold() not in known:
+            stem, digits = compact_match.groups()
+            # A digit-ending category may itself have a compact count, e.g.
+            # mfy33 means mfy3 + 3 if mfy3 exists. Longest known prefix wins.
+            for cut in range(len(digits) - 1, -1, -1):
+                category = stem + digits[:cut]
+                if category.casefold() in known:
+                    return "multiple", (category, int(digits[cut:]))
 
     return "category", target
 

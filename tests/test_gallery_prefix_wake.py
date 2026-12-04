@@ -111,6 +111,8 @@ class Plugin:
         ("/看看爱莉", "看看爱莉", ("category", "airi")),
         ("/看看123", "看看123", ("number", 123)),
         ("/看看爱莉 2", "看看爱莉 2", ("multiple", "airi", 2)),
+        ("/看爱莉3", "看爱莉3", ("multiple", "airi", 3)),
+        ("/查看airi3张", "查看airi3张", ("multiple", "airi", 3)),
         ("/看全部爱莉", "看全部爱莉", ("all", "airi")),
         ("/看随机图片 2", "看随机图片 2", ("random", 2)),
         ("/看最近 3", "看最近 3", ("recent", 3)),
@@ -134,6 +136,7 @@ def test_real_listener_restores_explicit_slash_after_waking(
     "original,processed",
     [
         ("看看爱莉", "看看爱莉"),
+        ("看爱莉3", "看爱莉3"),
         ("@小浅子(123) 看看爱莉", "看看爱莉"),
         ("看看这张图片", "看看这张图片"),
         ("看看", "看看"),
@@ -148,11 +151,16 @@ def test_prefix_mode_never_upgrades_plain_chat_to_slash(original, processed, rol
 
 
 @pytest.mark.parametrize("role", ["member", "admin"])
-def test_no_prefix_mode_unchanged(role):
+@pytest.mark.parametrize(("text", "expected"), [
+    ("看看爱莉", ("category", "airi")),
+    ("看爱莉3", ("multiple", "airi", 3)),
+    ("查看airi3张", ("multiple", "airi", 3)),
+])
+def test_no_prefix_mode_unchanged(role, text, expected):
     plugin = Plugin(mode="no_prefix")
-    event = Event(original="看看爱莉", processed="看看爱莉", role=role)
+    event = Event(original=text, processed=text, role=role)
     asyncio.run(scope["handle_gallery_message"](plugin, event))
-    assert plugin.calls == [("category", "airi")]
+    assert plugin.calls == [expected]
     assert event.stopped is True
 
 

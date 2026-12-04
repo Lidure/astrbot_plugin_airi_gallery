@@ -288,7 +288,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.14"
+CURRENT_PLUGIN_VERSION = "v2.12.15"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -2829,7 +2829,7 @@ class Main(Star):
                     "常用命令：",
                     "- /查看画廊：查看所有分类，先找到想看的角色或主题",
                     f"- {prefix}看看<分类>：随机发送一张；也可用 {prefix}查看<分类>",
-                    f"- {prefix}看看<分类> N：随机发送 N 张；例如 {prefix}查看分类 3张，最多 {self.view_multiple_max} 张",
+                    f"- {prefix}看看<分类> N：随机发送 N 张；例如 {prefix}看分类3张，最多 {self.view_multiple_max} 张",
                     f"- {prefix}看全部<分类>：分类总览，也可用 {prefix}查看全部<分类>",
                     f"- {prefix}看看123 或 #123：直接查看指定编号；#123-125 连续查看",
                     f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，支持 {prefix}查看随机图片3张，默认 1 张，最多 {self.view_multiple_max} 张",
@@ -2853,7 +2853,7 @@ class Main(Star):
                 "- /画廊帮助详细：查看完整帮助",
                 f"- /查看画廊、/分类列表：以图片卡片形式查看当前已创建的分类",
                 f"- {prefix}看看<分类> / {prefix}查看<分类>：随机发送一张图片或表情包",
-                f"- {prefix}看看<分类> N：随机发送 N 张，支持 3张 或 3 张，最多 {self.view_multiple_max} 张",
+                f"- {prefix}看看<分类> N：随机发送 N 张，数量前空格可省略，支持 3张 或 3 张，最多 {self.view_multiple_max} 张",
                 f"- {prefix}看随机图片 N：仅从名字含「图片」的分类随机抽取，支持 {prefix}查看随机图片3张，默认 1 张，最多 {self.view_multiple_max} 张",
                  f"- /抽表情：全图库随机抽取，支持 /抽表情3张，默认 1 张，最多 {self.view_multiple_max} 张",
                 f"- {prefix}看全部<分类> / {prefix}查看全部<分类> / {prefix}查看所有<分类>：生成分类总览图",
@@ -3150,17 +3150,22 @@ class Main(Star):
             target_kind, target_value = _parse_gallery_view_target(target)
             if target_kind == "range":
                 return "view_range", target_value
+            if target_kind == "number":
+                return "view_number", target_value
+            categories = self._list_category_names()
+            if target_kind == "category":
+                target_kind, target_value = _parse_gallery_view_target(
+                    target, categories=categories, category_aliases=self.category_aliases
+                )
             if target_kind == "multiple":
                 cat, num = target_value
                 if not _should_handle_gallery_category_view(
-                    normalized, cat, self._list_category_names(), self.category_aliases
+                    normalized, cat, categories, self.category_aliases
                 ):
                     return None
                 return "view_multiple", (_sanitize_component(self._resolve_alias(cat)), num)
-            if target_kind == "number":
-                return "view_number", target_value
             if not _should_handle_gallery_category_view(
-                normalized, str(target_value), self._list_category_names(), self.category_aliases
+                normalized, str(target_value), categories, self.category_aliases
             ):
                 return None
             return "view_category", _sanitize_component(self._resolve_alias(target_value))
@@ -4543,7 +4548,7 @@ class Main(Star):
                     [
                         ("/查看画廊 / /分类列表", "以图片卡片形式查看所有分类"),
                         (f"{self._view_command_prefix()}看看<分类> / {self._view_command_prefix()}查看<分类>", "随机返回该分类的一张图片或表情包"),
-                        (f"{self._view_command_prefix()}看看<分类> N", f"随机返回 N 张，支持 3张 或 3 张，最多 {self.view_multiple_max} 张"),
+                        (f"{self._view_command_prefix()}看看<分类> N", f"随机返回 N 张，数量前空格可省略，支持 3张 或 3 张，最多 {self.view_multiple_max} 张"),
                         (f"{self._view_command_prefix()}看随机图片 N", f"只从名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),
                          ("/抽表情 N", f"从全图库随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),
                         (f"{self._view_command_prefix()}看全部<分类> / {self._view_command_prefix()}看所有<分类>", "生成分类总览图；也支持 查看全部、查看所有、看看全部、看看所有"),
@@ -4601,7 +4606,7 @@ class Main(Star):
                     [
                         ("/查看画廊", "查看所有分类，先找到想看的角色或主题"),
                         (f"{prefix}看看<分类> / {prefix}查看<分类>", "随机发送该分类的一张图片或表情包"),
-                        (f"{prefix}看看<分类> N", f"随机发送 N 张；例如 查看分类 3张，最多 {self.view_multiple_max} 张"),
+                        (f"{prefix}看看<分类> N", f"随机发送 N 张；例如 {prefix}看分类3张，最多 {self.view_multiple_max} 张"),
                         (f"{prefix}看全部<分类> / {prefix}查看全部<分类>", "生成该分类总览图，方便按编号挑选"),
                         (f"{prefix}看看123 / #123", "按编号发送；#123-125 连续查看"),
                         (f"{prefix}看随机图片 N", f"名字含「图片」的分类随机抽取，默认 1 张，最多 {self.view_multiple_max} 张"),

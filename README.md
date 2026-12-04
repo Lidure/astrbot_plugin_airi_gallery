@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.14-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.15-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -91,7 +91,7 @@
 | 命令 | 说明 |
 | :--- | :--- |
 | `看看<分类>` / `看<分类>` / `查看<分类>` | 从对应分类里随机返回一张图片或表情包；分类不存在时提示使用 `/查看画廊` 查看所有分类，或用 `/创建 <分类>` 创建分类 |
-| `看看<分类> N` / `查看<分类> N张` | 随机返回 `N` 张，分类与数字之间留空格，数量上限沿用配置 |
+| `看看<分类> N` / `查看<分类> N张` / `看<分类>N` / `看<分类>N张` | 随机返回 `N` 张；分类与数量之间的空格可省略。完整分类名或昵称优先，存在歧义时用空格明确数量；数量上限沿用配置 |
 | `看随机图片` / `看随机图片 N` | 只从**分类名包含「图片」**的分类中随机取图，默认 1 张；`N` 受 `view_multiple_max` 限制（默认 10，最高可配置 50）。多张不重复，支持 `single` / `forward` 发送模式 |
 | `/抽表情` / `/抽表情 N` | 从全图库随机抽取图片或表情包，默认 1 张，`N` 最大为 `10` |
 | `看全部<分类>` / `看所有<分类>` / `查看全部<分类>` / `查看所有<分类>` | 输出该分类下全部图片的总览图并标注序号；也支持 `看看全部<分类>`、`看看所有<分类>` |
@@ -419,6 +419,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.15
+
+- **紧凑多图命令**：新增 `看mfy3`、`看mfy3张`、`查看mfy3张` 等无空格写法；优先匹配真实分类或有效昵称的完整名称，再尝试最长已知分类/昵称加数量。纯数字和编号范围、前缀模式、多图数量上限及普通聊天过滤保持不变。
+
 ### v2.12.14
 
 - **智能看图引导**：默认开启。同一用户在同一会话内 30 秒内连续 3 次成功单张查看同一分类时，正常发图后附带多图命令（如 `看mfy 5`）及 `/画廊帮助`，保留用户输入的昵称和前缀，适配实际图片数量及多图上限；同一用户在该会话内 30 分钟最多提示一次，内存统计，不涉及图床同步。可在插件配置中关闭。

@@ -312,3 +312,63 @@ def test_compatibility_routes_real_event_and_stops_llm_only_when_recognized(raw,
     asyncio.run(methods["handle_gallery_message"](plugin, event))
     assert calls == ([expected] if expected else [])
     assert stopped == ([True] if expected else [])
+
+
+@pytest.mark.parametrize(
+    ("mode", "message", "expected"),
+    [
+        ("no_prefix", "看mfy3", ("view_multiple", ("mfy", 3))),
+        ("no_prefix", "看mfy3张", ("view_multiple", ("mfy", 3))),
+        ("no_prefix", "查看mfy3 张", ("view_multiple", ("mfy", 3))),
+        ("no_prefix", "看看mfy 3", ("view_multiple", ("mfy", 3))),
+        ("no_prefix", "看mfy３张", ("view_multiple", ("mfy", 3))),
+        ("no_prefix", "/看mfy12", ("view_multiple", ("mfy", 12))),
+        ("no_prefix", "看爱莉5", ("view_multiple", ("airi", 5))),
+        ("no_prefix", "查看小猫4张", ("view_multiple", ("猫羽雫", 4))),
+        ("no_prefix", "看mfy0", ("view_multiple", ("mfy", 0))),
+        ("no_prefix", "看mfy99", ("view_multiple", ("mfy", 99))),
+        ("prefix", "/看mfy3", ("view_multiple", ("mfy", 3))),
+        ("prefix", "/查看爱莉5张", ("view_multiple", ("airi", 5))),
+        ("prefix", "看mfy3", None),
+        ("no_prefix", "看不认识的分类3", None),
+        ("no_prefix", "/看不认识的分类3", ("view_category", "不认识的分类3")),
+        ("no_prefix", "看人家说3张", None),
+        ("no_prefix", "看mfy3是什么", None),
+        ("no_prefix", "看123", ("view_number", 123)),
+        ("no_prefix", "#123", ("view_number", 123)),
+        ("no_prefix", "看123 - 125", ("view_range", (123, 125))),
+        ("no_prefix", "看随机图片3", ("random_category_images", 3)),
+        ("no_prefix", "看最近3", ("view_recent", 3)),
+    ],
+)
+def test_compact_category_view_intent(mode, message, expected):
+    parse = compile_main_methods("_parse_action")["_parse_action"]
+    assert parse(plugin_stub(mode), message) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("看mfy3", ("view_category", "mfy3")),
+        ("看mfy3 2", ("view_multiple", ("mfy3", 2))),
+        ("看mfy33", ("view_multiple", ("mfy3", 3))),
+        ("看mfy33张", ("view_multiple", ("mfy3", 3))),
+        ("看mfy3张", ("view_category", "mfy3张")),
+        ("看爱莉2", ("view_category", "airi")),
+        ("看爱莉23", ("view_multiple", ("airi", 3))),
+        ("看不存在别名3", None),
+        ("/看链式别名3", ("view_category", "链式别名3")),
+        ("看全部mfy3", ("view_all_category", "mfy3")),
+        ("看全部mfy33", None),
+        ("看123", ("view_number", 123)),
+    ],
+)
+def test_compact_view_prefers_exact_name_then_longest_known_prefix(message, expected):
+    parse = compile_main_methods("_parse_action")["_parse_action"]
+    plugin = plugin_stub()
+    categories = CATEGORIES + ["mfy3", "mfy3张", "123"]
+    aliases = {**ALIASES, "爱莉2": "airi", "不存在别名": "缺失分类", "链式别名": "爱莉"}
+    plugin._list_category_names = lambda: categories
+    plugin.category_aliases = aliases
+    plugin._resolve_alias = lambda name: aliases.get(name, name)
+    assert parse(plugin, message) == expected
