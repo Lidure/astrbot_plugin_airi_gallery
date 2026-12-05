@@ -17,6 +17,7 @@ except ImportError:
 
 
 FRAME_ATLAS_PATH = Path(__file__).resolve().parent / "assets" / "contribution_frames.webp"
+STICKER_ATLAS_PATH = Path(__file__).resolve().parent / "assets" / "contribution_stickers.webp"
 
 
 def render_contribution_leaderboard(
@@ -33,7 +34,7 @@ def render_contribution_leaderboard(
     profiles = profiles or {}
     width, outer = 1000, 30
     podium, other = board.entries[:3], board.entries[3:]
-    section_end = 736 if podium else 560
+    section_end = 724 if podium else 560
     if other:
         section_end += 66 + len(other) * 82 + 10
     own_y = section_end + 24
@@ -57,6 +58,24 @@ def render_contribution_leaderboard(
                     frame_atlas = opened.convert("RGBA")
         except (OSError, ValueError):
             pass
+
+    # Three original Airi chibi poses for the top-three portrait compositions.
+    # Missing/corrupt decorative art never prevents the leaderboard rendering.
+    sticker_atlas = None
+    try:
+        with Image.open(STICKER_ATLAS_PATH) as opened:
+            if opened.size == (864, 288):
+                sticker_atlas = opened.convert("RGBA")
+    except (OSError, ValueError):
+        pass
+
+    def sticker(index, cx, cy, size):
+        if sticker_atlas is None:
+            return False
+        tile = sticker_atlas.crop((index * 288, 0, (index + 1) * 288, 288))
+        tile = tile.resize((size, size), Image.Resampling.LANCZOS)
+        canvas.paste(tile, (cx-size//2, cy-size//2), tile)
+        return True
 
     def font(size, style="regular"):
         key = size, style
@@ -179,6 +198,9 @@ def render_contribution_leaderboard(
         rim(811,177,r,"#D9B7CA",1)
     for x,y,r in [(625,72,10),(656,259,8),(938,65,10),(950,268,7),(709,95,4),(899,288,5)]:
         star(x,y,r,"#D3AB85")
+    # A delicate cluster of rose-pink glints ties the text and main art together.
+    star(520,126,7,"#D9B2C5"); star(590,171,4,"#DFBED0")
+    heart(573,100,6,"#E4BACB")
     if decoration_path:
         try:
             with Image.open(decoration_path) as opened:
@@ -221,30 +243,48 @@ def render_contribution_leaderboard(
             start,end,accent,dark,pale,light=medals.get(rank,medals[3])
             x=x0+i*(cw+gap)
             y=355 if rank==1 else 380
-            box=(x,y,x+cw,733)
+            box=(x,y,x+cw,721)
             shadow(box,27)
             grad(box,start,end,27)
             rr(box,27,None,accent,2)
-            rr((x+8,y+8,x+cw-8,725),22,None,light,2)
-            rr((x+16,y+17,x+105,y+50),16,pale)
-            text(f"NO. {rank:02d}",x+61,y+24,16,dark,align="center",style="bold")
+            rr((x+8,y+8,x+cw-8,713),22,None,light,2)
+            rr((x+16,y+17,x+95,y+50),16,pale)
+            text(f"NO. {rank:02d}",x+55,y+24,16,dark,align="center",style="bold")
             if uid==sender_id:
                 rr((x+cw-62,y+17,x+cw-17,y+50),16,"#F3CCDC")
                 text("你",x+cw-39,y+24,17,rose,align="center",style="bold")
-            cx,cy=x+cw//2, y+132
+            cx,cy=x+cw//2, y+127
             radius=63 if rank==1 else 59
-            podium_avatar(uid,cx,cy,radius,accent,pale,rank)
+            if sticker_atlas is not None:
+                # Assemble the two visual subjects in the same card. Alternating
+                # the silhouette balances the podium; the avatar itself remains
+                # entirely clear of the character (only outer ornament may touch).
+                pose = podium.index((rank,uid,count))
+                sticker_left = len(arranged)==3 and i==0
+                portrait_x = x+(197 if sticker_left else 103)
+                sticker_x = x+(70 if sticker_left else 230)
+                portrait_y = y+(137 if rank==1 else 129)
+                # A larger character and slightly smaller portrait frame fill the
+                # reserved row. Their opaque bounds do not intersect the portrait.
+                radius=59 if rank==1 else 56
+                podium_avatar(uid,portrait_x,portrait_y,radius,accent,pale,rank)
+                star(sticker_x,y+57,5,accent)
+                star(sticker_x-18,y+64,3,accent); star(sticker_x+18,y+64,3,accent)
+                sticker(pose,sticker_x,y+(138 if rank==1 else 131),134 if rank==1 else 132)
+            else:
+                podium_avatar(uid,cx,cy,radius,accent,pale,rank)
+            nickname_y,account_y=598,637
             nickname,account=names(uid)
-            text(nickname,cx,603,29,dark,align="center",max_width=cw-30,style="bold")
-            text(account,cx,642,19,dark,align="center",max_width=cw-30)
-            draw.line((x+34,673,x+cw-34,673),fill=accent,width=1)
-            text(f"{count:,} 张",cx,683,36,dark,align="center",max_width=cw-40,style="bold")
-            star(x+31,702,6,accent); star(x+cw-31,702,6,accent)
+            text(nickname,cx,nickname_y,29,dark,align="center",max_width=cw-30,style="bold")
+            text(account,cx,account_y,19,dark,align="center",max_width=cw-30)
+            draw.line((x+34,661,x+cw-34,661),fill=accent,width=1)
+            text(f"{count:,} 张",cx,671,36,dark,align="center",max_width=cw-40,style="bold")
+            star(x+31,690,6,accent); star(x+cw-31,690,6,accent)
 
         if other:
-            heading("其他贡献者","CONTRIBUTORS",760)
+            heading("其他贡献者","CONTRIBUTORS",748)
             top=board.entries[0][2]
-            chart_y=818
+            chart_y=806
             end_y=chart_y+len(other)*82+8
             shadow((outer,chart_y,width-outer,end_y),24)
             rr((outer,chart_y,width-outer,end_y),24,"#FFFCF9","#DCC0C6",2)

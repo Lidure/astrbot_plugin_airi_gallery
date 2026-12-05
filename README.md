@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.16-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.17-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -425,6 +425,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.17
+
+- **贡献榜爱莉贴纸**：保留原有粉紫主插画及前三名珠光皇冠头像框，将原创比心、挥手、相机三款爱莉卡通贴纸与前三名皇冠头像框分别组合为三张贡献卡片；内置透明素材，不额外联网，缺失时自动降级，贡献统计与命令行为不变。
+
 ### v2.12.16
 
 - **新增 QQ 全图库贡献榜**：`/贡献榜`（亦可 `/查看贡献榜`、`/贡献排行`、`/查看贡献排行`）显示累计投稿前 10 位、总贡献者与图片数量、个人名次；并列同名次，未投稿不占榜。直接读取历史统计，不重置、不写入；个人查询和帮助增加入口。榜单优先生成原创粉紫插画主题贡献榜海报（前三原创珠光皇冠蝴蝶结头像框、QQ 昵称头像、贡献进度、个人名次），资料获取失败自动降级，图片失败回退文字。

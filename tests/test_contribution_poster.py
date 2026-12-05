@@ -116,3 +116,45 @@ def test_missing_frame_asset_still_renders_leaderboard(tmp_path, monkeypatch):
     with Image.open(result) as im:
         im.load()
         assert im.width == 1000
+
+def test_stickers_atlas_is_three_transparent_nonempty_poses():
+    from gallery_contribution_poster import STICKER_ATLAS_PATH
+    with Image.open(STICKER_ATLAS_PATH) as im:
+        assert im.size == (864, 288)
+        assert im.mode == "RGBA"
+        for i in range(3):
+            alpha = im.getchannel("A").crop((i*288, 0, (i+1)*288, 288))
+            lo, hi = alpha.getextrema()
+            assert lo == 0 and hi == 255
+            assert alpha.getbbox() is not None
+        assert im.crop((0,0,288,288)).tobytes() != im.crop((288,0,576,288)).tobytes()
+
+
+def test_stickers_combine_with_podium_and_missing_asset_falls_back(tmp_path, monkeypatch):
+    from PIL import ImageChops
+    import gallery_contribution_poster as poster
+    store = QQContributionStore(tmp_path / "stats.json")
+    ids = [str(1000000000+i) for i in range(4)]
+    for uid,count in zip(ids,[90,59,38,24]):
+        store.add(uid,count)
+    board = store.leaderboard(ids[3])
+    portrait = io.BytesIO()
+    Image.new("RGB", (160,160), "#18D45C").save(portrait,"JPEG")
+    profiles = {uid: ContributionProfile("昵称",portrait.getvalue()) for uid in ids}
+    with_stickers = poster.render_contribution_leaderboard(board, ids[3], tmp_path/"with.png", profiles=profiles)
+    monkeypatch.setattr(poster, "STICKER_ATLAS_PATH", tmp_path/"missing.webp")
+    without = poster.render_contribution_leaderboard(board,ids[3],tmp_path/"without.png",profiles=profiles)
+    with Image.open(with_stickers) as a, Image.open(without) as b:
+        assert a.size == b.size
+        # Each of the three card visuals differs from the centered fallback.
+        for box in [(36,381,336,603),(350,356,650,603),(664,381,964,603)]:
+            assert ImageChops.difference(a.crop(box),b.crop(box)).getbbox() is not None
+        # Every core and side of the real QQ portraits stays visible despite the
+        # decorative character; only the peripheral ornament may intersect.
+        for cx,cy in [(233,509),(453,492),(767,509)]:
+            for dx,dy in [(0,0),(-40,0),(40,0),(0,35), (48,0), (-48,0)]:
+                r,g,bv=a.getpixel((cx+dx,cy+dy))
+                assert g>170 and r<80 and bv<130
+        # No independent sticker clutter in header, rows, footer or own card.
+        for box in [(0,0,1000,349),(0,728,1000,a.height)]:
+            assert ImageChops.difference(a.crop(box),b.crop(box)).getbbox() is None
