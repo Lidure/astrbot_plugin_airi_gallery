@@ -5,7 +5,6 @@ import base64 as b64mod
 import hashlib
 import json
 import math
-import random
 import re
 import secrets
 import threading
@@ -142,6 +141,11 @@ try:
     from .gallery_view_hints import ViewHintTracker
 except ImportError:
     from gallery_view_hints import ViewHintTracker
+
+try:
+    from .gallery_random_views import RecentRandomViews
+except ImportError:
+    from gallery_random_views import RecentRandomViews
 
 
 try:
@@ -298,7 +302,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.17"
+CURRENT_PLUGIN_VERSION = "v2.12.18"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -519,6 +523,10 @@ class Main(Star):
             self.config.get("view_hint_enabled", True)
         )
         self._view_hint_tracker = ViewHintTracker()
+        self.view_repeat_avoidance_enabled = coerce_strict_bool(
+            self.config.get("view_repeat_avoidance_enabled", True)
+        )
+        self._recent_random_views = RecentRandomViews()
         self.view_all_collage_compress = self._resolve_view_all_collage_compress()
         self.view_all_collage_scale = self._resolve_view_all_collage_scale()
         # 权限相关配置
@@ -3833,13 +3841,36 @@ class Main(Star):
             # Optional advice must not make an already successful browse fail.
             logger.debug(f"[画廊提示] 跳过提示：{type(exc).__name__}")
 
+    async def _send_random_view(
+        self, event: AstrMessageEvent, images: list[Path], count: int, *,
+        direct_single: bool = True,
+    ) -> list[Path]:
+        """Reserve unseen images before awaiting transport; commit only sent paths."""
+        scope = self._view_hint_scope(event) if self.view_repeat_avoidance_enabled else None
+        reservation = self._recent_random_views.reserve(scope, images, count)
+        picks = reservation.paths
+        sent: list[Path] = []
+        try:
+            if not picks:
+                return sent
+            if direct_single and len(picks) == 1:
+                await event.send(event.image_result(str(picks[0])))
+                sent = picks
+            elif self.view_multiple_mode == "forward":
+                sent = await self._send_as_forward(event, picks)
+            else:
+                sent = await self._send_as_single(event, picks)
+            return sent
+        finally:
+            self._recent_random_views.finish(reservation, sent)
+
     async def _handle_view_category(self, event: AstrMessageEvent, category: str):
         images = self._iter_category_images(category)
         if not images:
             await self._notify_unavailable_view_category(event, category)
             return
-        await event.send(event.image_result(str(random.choice(images))))
-        await self._maybe_send_view_hint(event, category, len(images))
+        if await self._send_random_view(event, images, 1):
+            await self._maybe_send_view_hint(event, category, len(images))
 
     async def _handle_view_all_category(self, event: AstrMessageEvent, category: str):
         images = self._iter_category_images(category)
@@ -3864,12 +3895,7 @@ class Main(Star):
             return
 
         count = max(1, min(self.view_multiple_max, int(count)))
-        sats = images if len(images) <= count else random.sample(images, count)
-
-        if self.view_multiple_mode == "forward":
-            await self._send_as_forward(event, sats)
-        else:
-            await self._send_as_single(event, sats)
+        await self._send_random_view(event, images, count, direct_single=False)
         if count > 1:
             self._reset_view_hint_streak(event)
 
@@ -3894,13 +3920,7 @@ class Main(Star):
             return
 
         count = max(1, min(self.view_multiple_max, int(count)))
-        picks = random.sample(images, min(count, len(images)))
-        if len(picks) == 1:
-            await event.send(event.image_result(str(picks[0])))
-        elif self.view_multiple_mode == "forward":
-            await self._send_as_forward(event, picks)
-        else:
-            await self._send_as_single(event, picks)
+        await self._send_random_view(event, images, count)
 
     async def _handle_random_draw(self, event: AstrMessageEvent, count: int):
         """从全图库随机抽取 N 张图片或表情包。"""
@@ -3914,13 +3934,7 @@ class Main(Star):
             await event.send(event.plain_result("图库中还没有任何图片。"))
             return
 
-        picks = images if len(images) <= count else random.sample(images, count)
-        if len(picks) == 1:
-            await event.send(event.image_result(str(picks[0])))
-        elif self.view_multiple_mode == "forward":
-            await self._send_as_forward(event, picks)
-        else:
-            await self._send_as_single(event, picks)
+        await self._send_random_view(event, images, count)
 
     async def _handle_view_recent(self, event: AstrMessageEvent, count: int):
         """发送最近上传的 N 张图片。"""
@@ -3938,12 +3952,11 @@ class Main(Star):
                 except Exception as exc:
                     logger.warning(f"发送图片失败 {path}: {exc}")
 
-    async def _send_as_forward(self, event: AstrMessageEvent, paths: list[Path]):
+    async def _send_as_forward(self, event: AstrMessageEvent, paths: list[Path]) -> list[Path]:
         try:
             from astrbot.api.message_components import Node, Nodes
         except ImportError:
-            await self._send_as_single(event, paths)
-            return
+            return await self._send_as_single(event, paths)
 
         try:
             bot_id = getattr(event.message_obj, "self_id", None) or "0"
@@ -3956,23 +3969,28 @@ class Main(Star):
                 for path in paths
             ]
             await event.send(event.chain_result([Nodes(nodes)]))
+            return paths
         except Exception as exc:
             logger.warning(f"合并转发多图失败，回退到单条消息模式：{exc}")
-            await self._send_as_single(event, paths)
+            return await self._send_as_single(event, paths)
 
-    async def _send_as_single(self, event: AstrMessageEvent, paths: list[Path]):
+    async def _send_as_single(self, event: AstrMessageEvent, paths: list[Path]) -> list[Path]:
         try:
             result = event.make_result()
             for path in paths:
                 result.file_image(str(path))
             await event.send(result)
+            return paths
         except Exception as exc:
             logger.warning(f"一次性发送多图失败：{exc}")
+            sent: list[Path] = []
             for path in paths:
                 try:
                     await event.send(event.image_result(str(path)))
+                    sent.append(path)
                 except Exception as exc2:
                     logger.warning(f"发送图片失败 {path}: {exc2}")
+            return sent
 
     async def _handle_create_category(self, event: AstrMessageEvent, category: str):
         category_dir = self._category_dir(category)

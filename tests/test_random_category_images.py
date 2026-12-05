@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from gallery_random_views import RecentRandomViews
+
 from gallery_commands import (
     match_view_all_command,
     match_view_command,
@@ -109,18 +111,24 @@ def make_stub(mode="single", max_count=4, names=None, contents=None):
 
     async def send_single(event, paths):
         calls.append(("single", paths))
+        return paths
 
     async def send_forward(event, paths):
         calls.append(("forward", paths))
+        return paths
 
-    return SimpleNamespace(
+    stub = SimpleNamespace(
+        view_repeat_avoidance_enabled=False,
+        _recent_random_views=RecentRandomViews(),
         view_multiple_max=max_count,
         view_multiple_mode=mode,
         _list_category_names=lambda: names,
         _iter_category_images=lambda name: contents.get(name, []),
         _send_as_single=send_single,
         _send_as_forward=send_forward,
-    ), calls
+    )
+    stub._send_random_view = method_from_main("_send_random_view").__get__(stub)
+    return stub, calls
 
 
 def test_default_one_image_never_draws_from_other_categories():

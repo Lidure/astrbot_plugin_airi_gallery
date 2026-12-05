@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from gallery_llm import event_session_key
+from gallery_random_views import RecentRandomViews
 from test_gallery_command_intent import compile_main_methods, plugin_stub
 from test_gallery_view_feedback import FakeEvent
 
@@ -92,7 +93,8 @@ def make_plugin(mode="no_prefix", *, enabled=True, maximum=10, available=9):
 
     names = (
         "_event_gallery_command_text", "_parse_action", "handle_gallery_message",
-        "_handle_view_category", "_handle_view_multiple", "_maybe_send_view_hint",
+        "_handle_view_category", "_handle_view_multiple", "_maybe_send_view_hint", "_send_random_view",
+        "_handle_random_category_images", "_handle_random_draw",
         "_view_hint_scope", "_reset_view_hint_streak", "_view_command_prefix",
         "cmd_look",
     )
@@ -102,6 +104,9 @@ def make_plugin(mode="no_prefix", *, enabled=True, maximum=10, available=9):
     plugin = plugin_stub(mode)
     plugin._strip_at_prefix = strip_at_prefix
     plugin._view_hint_tracker = ViewHintTracker(clock=Clock())
+    plugin.view_repeat_avoidance_enabled = True
+    plugin._recent_random_views = RecentRandomViews(clock=Clock())
+    plugin._iter_image_files = lambda: [Path(f"/gallery/mfy/{i}.png") for i in range(available)]
     plugin.view_hint_enabled = enabled
     plugin.view_multiple_max = maximum
     plugin.view_multiple_mode = "single"
@@ -110,6 +115,7 @@ def make_plugin(mode="no_prefix", *, enabled=True, maximum=10, available=9):
     async def send_many(event, images):
         for path in images:
             await event.send(event.image_result(str(path)))
+        return images
 
     plugin._send_as_single = send_many
     for name in names:

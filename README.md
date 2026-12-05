@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.17-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.18-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -102,6 +102,8 @@
 > `看看` / `看全部` / `看所有` / `看随机图片` / 编号查看可在配置中切换前缀模式：默认无前缀模式同时接受带 `/` 或不带 `/` 的写法；前缀模式下文字浏览命令仍需要 `/`；完整的纯数字 `#123`、`#123-125` 是独立的显式浏览快捷方式，两种模式均可使用，不会识别普通话题标签或聊天。`/抽表情` 固定使用 `/` 前缀，管理命令不新增简写。
 
 > `看随机图片 3`、`看随机图片3`、`查看随机图片 3张` 均可使用，筛选的是**真实分类文件夹名**，不会因为某个分类只设置了包含「图片」的别名而纳入；当没有符合条件的分类或图片时会提示。区别于 `/抽表情` 的全图库随机抽取。
+
+> **随机看图防重复（默认开启）**：同一用户、同一会话内的单张/多张随机看图、看随机图片与抽表情共享最近 5 分钟的成功发送记录，优先抽取未看过的文件；不足时优先补充最早看过的文件，每次回复内仍不重复。仅使用有上限的内存记录，重启后清空；指定编号、范围、总览和最近上传不受影响。
 
 > `看最近` / `/看最近上传 N` / `查看最近上传 N张`：实际找到 1–4 张图片时会直接逐张发送；达到 5 张后才按多图发送模式决定是否使用合并转发。若配置为 `single`，仍然逐张发送。
 
@@ -323,6 +325,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | `view_multiple_mode` | string | `single` | 多图发送模式：`single`（单条消息）或 `forward`（合并转发） |
 | `view_multiple_max` | int | `10` | 看看多张的最大数量（范围 1~50），LLM 工具也受此限制 |
 | `view_hint_enabled` | bool | `true` | 智能看图提示；同一会话内同一用户 30 秒内连续 3 次看同一分类的单张图时提醒多图用法，30 分钟冷却 |
+| `view_repeat_avoidance_enabled` | bool | `true` | 同用户同会话的随机看图共享 5 分钟短期防重复；图库不足时优先补充最早看过的文件 |
 | `view_all_collage_compress` | bool | `false` | 是否压缩看全部拼图 |
 | `view_all_collage_scale` | float | `0.85` | 看全部拼图压缩比例（`0.5`~`1.0`） |
 | `upload_token` | string | `""` | 公开上传密钥；留空时公开上传默认关闭，配置非空密钥后才允许外部写入 |
@@ -425,6 +428,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.18
+
+- **随机看图短时防重复**：单张看分类、批量看分类、看随机图片及 /抽表情共享同用户同会话的 5 分钟内存记录。优先未看过的文件，图片不足时补充最早看过的文件；并发请求预留选中图片，发送失败释放预留，仅记录成功发送的文件。仍支持原有数量上限和发送模式，可在设置中关闭，指定查看不受影响。
+
 ### v2.12.17
 
 - **贡献榜爱莉贴纸**：保留原有粉紫主插画及前三名珠光皇冠头像框，将原创比心、挥手、相机三款爱莉卡通贴纸与前三名皇冠头像框分别组合为三张贡献卡片；内置透明素材，不额外联网，缺失时自动降级，贡献统计与命令行为不变。

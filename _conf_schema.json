@@ -31,6 +31,12 @@
     "hint": "同一用户在同一会话内 30 秒内连续 3 次成功查看同一分类的单张图片时，提醒多图命令和 /画廊帮助；30 分钟内最多提醒一次。",
     "default": true
   },
+  "view_repeat_avoidance_enabled": {
+    "type": "bool",
+    "description": "随机看图短时防重复",
+    "hint": "同一会话内同一用户随机看单张、多张、随机图片或抽表情时，优先避开最近 5 分钟成功发送过的文件；图片不足时补充最早看过的图片。指定编号、范围和最近上传不受影响。仅使用有上限的内存记录。",
+    "default": true
+  },
   "llm_tool_enabled": {
     "type": "bool",
     "description": "启用 LLM 表情包工具",
