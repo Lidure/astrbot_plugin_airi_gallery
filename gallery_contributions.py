@@ -6,10 +6,12 @@ recorded by the upload handlers.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -49,6 +51,42 @@ def qq_upload_sender(event) -> tuple[str, bool] | None:
     return sender_id, group_id not in {"", "0", "None", "none"}
 
 
+def contribution_display_label(user_id: str) -> str:
+    """Recognizable QQ number, or a non-disclosing stable label for opaque IDs."""
+    if user_id.isascii() and user_id.isdecimal():
+        return f"QQ {user_id}"
+    return "用户 " + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:10]
+
+
+@dataclass(frozen=True)
+class ContributionLeaderboard:
+    """A single read-only snapshot of positive contribution totals."""
+
+    entries: tuple[tuple[int, str, int], ...]
+    own_rank: int | None
+    own_total: int
+    contributor_count: int
+    total_images: int
+
+    def render(self, sender_id: str) -> str:
+        lines = ["🌸 Airi 画廊贡献榜", f"全图库累计：{self.contributor_count} 位贡献者 · {self.total_images} 张"]
+        if not self.entries:
+            lines.append("暂无投稿记录，欢迎成为第一位贡献者！")
+        else:
+            lines.append(f"—— 前 {len(self.entries)} 位贡献者 ——")
+            for rank, user_id, count in self.entries:
+                label = contribution_display_label(user_id)
+                own = "（你）" if user_id == sender_id else ""
+                lines.append(f"{rank}. {label} · {count} 张{own}")
+        lines.append("")
+        if self.own_rank is None:
+            lines.append("你的排名：暂未上榜 · 0 张")
+        else:
+            lines.append(f"你的排名：第 {self.own_rank} 名 · {self.own_total} 张")
+        lines.append("感谢每一位投稿者！统计仅包含 QQ 成功投稿。")
+        return "\n".join(lines)
+
+
 class QQContributionStore:
     """Crash-resistant per-user counter, serialized with a process-local lock."""
 
@@ -80,6 +118,37 @@ class QQContributionStore:
             raise ValueError("sender ID is required")
         with self._lock:
             return self._read().get(sender_id, 0)
+
+    def leaderboard(self, sender_id: str, limit: int = 10) -> ContributionLeaderboard:
+        """Rank successful contributors globally; equal totals share a rank."""
+        if not sender_id or len(sender_id) > 128:
+            raise ValueError("sender ID is required")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("leaderboard limit must be between 1 and 50")
+        with self._lock:
+            users = self._read()
+        ordered = sorted(
+            ((user_id, count) for user_id, count in users.items() if count > 0),
+            key=lambda item: (-item[1], item[0]),
+        )
+        entries = []
+        own_rank = None
+        own_total = users.get(sender_id, 0)
+        total_images = 0
+        previous_count = None
+        rank = 0
+        for position, (user_id, count) in enumerate(ordered, start=1):
+            if count != previous_count:
+                rank = position
+                previous_count = count
+            if position <= limit:
+                entries.append((rank, user_id, count))
+            if user_id == sender_id:
+                own_rank = rank
+            total_images += count
+        return ContributionLeaderboard(
+            tuple(entries), own_rank, own_total, len(ordered), total_images
+        )
 
     def add(self, sender_id: str, accepted_count: int) -> int:
         """Increment only confirmed new images; never silently reset bad data."""

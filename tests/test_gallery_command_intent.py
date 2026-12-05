@@ -372,3 +372,12 @@ def test_compact_view_prefers_exact_name_then_longest_known_prefix(message, expe
     plugin.category_aliases = aliases
     plugin._resolve_alias = lambda name: aliases.get(name, name)
     assert parse(plugin, message) == expected
+
+
+@pytest.mark.parametrize("mode", ["no_prefix", "prefix"])
+@pytest.mark.parametrize("command", ["查看贡献榜", "/查看贡献榜", "查看贡献排行", "/查看贡献排行"])
+def test_contribution_leaderboard_is_not_a_category_view(mode, command):
+    parse_action = compile_main_methods("_parse_action")["_parse_action"]
+    plugin = plugin_stub(mode)
+    plugin._list_category_names = lambda: ["贡献榜", "贡献排行"]
+    assert parse_action(plugin, command) is None

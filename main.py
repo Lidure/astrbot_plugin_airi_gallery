@@ -25,6 +25,16 @@ except ImportError:
     from gallery_contributions import QQContributionStore, qq_upload_sender
 
 try:
+    from .gallery_contribution_profiles import QQContributionProfileCache
+except ImportError:
+    from gallery_contribution_profiles import QQContributionProfileCache
+
+try:
+    from .gallery_contribution_poster import render_contribution_leaderboard as _render_contribution_leaderboard
+except ImportError:
+    from gallery_contribution_poster import render_contribution_leaderboard as _render_contribution_leaderboard
+
+try:
     from .gallery_llm import GalleryLLMService, event_session_key, request_allows_random
 except ImportError:
     from gallery_llm import GalleryLLMService, event_session_key, request_allows_random
@@ -288,7 +298,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.15"
+CURRENT_PLUGIN_VERSION = "v2.12.16"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -495,6 +505,7 @@ class Main(Star):
         self.qq_contributions = QQContributionStore(
             self.plugin_data_dir / "qq_upload_contributions.json"
         )
+        self._contribution_profiles = QQContributionProfileCache()
         self.view_command_mode = self._resolve_view_command_mode()
         self.collage_font_path = str(self.config.get("collage_font_path", "")).strip() or None
         self.view_multiple_mode = self._resolve_view_multiple_mode()
@@ -961,7 +972,65 @@ class Main(Star):
             message = "你目前累计为画廊贡献了 0 张图片。欢迎回复图片并使用 /上传<分类> 投稿！"
         else:
             message = f"你目前累计为画廊贡献了 {total} 张图片，感谢你的分享！"
+        message += "\n发送 /贡献榜 查看全图库贡献排行。"
         await event.send(event.plain_result(message))
+
+    @filter.command("贡献榜", alias={"查看贡献榜", "贡献排行", "查看贡献排行"})
+    async def cmd_contribution_leaderboard(self, event: AstrMessageEvent):
+        """QQ 群聊/私聊查看全图库累计贡献榜；只接受显式完整命令。"""
+        commands = {"贡献榜", "查看贡献榜", "贡献排行", "查看贡献排行"}
+        slash_commands = {"/" + command for command in commands}
+        normalized = self._strip_at_prefix((event.message_str or "").strip())
+        if normalized not in commands | slash_commands:
+            return
+        original = getattr(getattr(event, "message_obj", None), "message_str", None)
+        if isinstance(original, str):
+            raw = self._strip_at_prefix(original.strip())
+            if raw not in slash_commands or normalized not in {raw, raw[1:]}:
+                return
+        elif normalized not in slash_commands:
+            return
+        event.stop_event()
+        await self._handle_contribution_leaderboard(event)
+
+    async def _handle_contribution_leaderboard(self, event: AstrMessageEvent):
+        identity = qq_upload_sender(event)
+        if identity is None:
+            await event.send(event.plain_result("仅支持在 QQ 中查询画廊贡献榜。"))
+            return
+        sender_id, _ = identity
+        try:
+            board = await asyncio.to_thread(self.qq_contributions.leaderboard, sender_id)
+            message = board.render(sender_id)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            logger.error("[Gallery] QQ 贡献榜读取失败：%s", type(exc).__name__)
+            await event.send(event.plain_result(
+                "贡献统计暂时无法读取，请稍后再试或联系管理员检查统计文件。"
+            ))
+            return
+        try:
+            profiles = await self._contribution_profiles.resolve(
+                event, [account for _, account, _ in board.entries]
+            )
+            image_path = await asyncio.to_thread(
+                self._build_contribution_leaderboard_image, board, sender_id, profiles
+            )
+            if image_path:
+                await event.send(event.image_result(str(image_path)))
+                return
+        except Exception as exc:
+            logger.warning("[Gallery] 贡献榜图片生成或发送失败，使用文字榜单：%s", type(exc).__name__)
+        await event.send(event.plain_result(message))
+
+    def _build_contribution_leaderboard_image(self, board, sender_id: str, profiles) -> Path:
+        output_dir = self._prepare_generated_output_dir()
+        # Unique path per request; never let concurrent queries show another user's own rank.
+        output_path = output_dir / f"contribution_rank_{time.time_ns()}_{secrets.token_hex(6)}.png"
+        return _render_contribution_leaderboard(
+            board, sender_id, output_path,
+            profiles=profiles, font_path=self.collage_font_path,
+            decoration_path=Path(__file__).resolve().parent / "assets" / "contribution_mascot.webp",
+        )
 
     @filter.command("强制上传")
     async def cmd_force_upload(self, event: AstrMessageEvent):
@@ -2836,6 +2905,7 @@ class Main(Star):
                      f"- /抽表情 N：从全图库随机抽取 N 张；不写数字默认 1 张，最多 {self.view_multiple_max} 张",
                     "- /看最近上传 N：查看最近上传的图片；不写数字默认 10 张",
                     "- /查看贡献：QQ 群或私聊查询自己累计贡献的图片数量",
+                    "- /贡献榜：查看全图库贡献前 10 名和自己的排名",
                     "- /删除分类 分类名：仅 AstrBot 管理员可用，空分类直接删除，非空分类需要确认",
                     f"- /上传<分类>：先回复图片、多图或合并转发，再发送命令上传（快捷：/sz<分类>）",
                     "- 网页管理：AstrBot WebUI → 插件管理 → Airi Gallery → 图库管理，可选图并预览后移动分类",
@@ -2866,6 +2936,7 @@ class Main(Star):
                 "- /创建<分类>：创建一个新的分类文件夹",
                 f"- /上传<分类>：回复图片、多图或合并转发聊天记录后上传到对应分类，单次最多 {UPLOAD_BATCH_MAX} 张（快捷：/sz<分类>）",
                 "- /查看贡献：仅 QQ 群或私聊，查询自己的累计贡献图片数量",
+                "- /贡献榜（/查看贡献榜、/贡献排行）：全图库累计贡献前 10 名和自己的排名",
                 "- /删除123：删除编号为 123 的图片或表情包",
                 "- /迁移图片 图片 airi图片 12,15-17：预览跨分类迁移（不改变编号，最多 50 张）",
                 "- /确认迁移图片 N：5 分钟内按预览数量确认；/取消迁移图片：取消",
@@ -3021,7 +3092,11 @@ class Main(Star):
 
         # These have their own registered handlers; never interpret them as
         # a category named 贡献 or 画廊 after adding 查看 as a view alias.
-        if normalized in {"查看画廊", "查看贡献", "/查看贡献"}:
+        if normalized in {
+            "查看画廊", "查看贡献", "/查看贡献",
+            "贡献榜", "/贡献榜", "查看贡献榜", "/查看贡献榜",
+            "贡献排行", "/贡献排行", "查看贡献排行", "/查看贡献排行",
+        }:
             return None
 
         if normalized == "/导入图库":
@@ -4566,6 +4641,7 @@ class Main(Star):
                         ("/创建<分类>", "创建新的分类文件夹"),
                         ("/上传<分类>", f"回复图片、多图或合并转发后上传，最多 {UPLOAD_BATCH_MAX} 张；快捷 /sz"),
                         ("/查看贡献", "QQ 群和私聊查看自己累计贡献了多少张图片"),
+                        ("/贡献榜 / /查看贡献榜", "以贡献榜海报查看全图库累计投稿前 10 名及自己的排名"),
                         ("/删除123", "删除指定编号的图片或表情包"),
                         ("/迁移图片 原分类 目标分类 12,15-17", "预览迁移；/确认迁移图片 N 二次确认，保留原编号"),
                         ("/强制上传", "仅确认被感知查重拦截的相似图片；完全重复不可绕过"),
@@ -4618,7 +4694,7 @@ class Main(Star):
                     "上传与更多帮助",
                     "管理命令按需使用，其他功能可以查看详细版",
                     [
-                        ("/上传<分类>", "回复图片再上传；/查看贡献 可查询累计贡献"),
+                        ("/上传<分类>", "回复图片投稿；/查看贡献 查本人，/贡献榜 看排行"),
                         ("WebUI 图库管理", "在 AstrBot 插件管理打开 Airi Gallery，可看缩略图后移动图片"),
                         ("/画廊帮助详细", "查看完整的浏览、管理、删除和远程同步命令"),
                     ],

@@ -107,6 +107,7 @@ def test_quick_poster_keeps_few_cards_and_links_to_detailed_help(tmp_path):
     cards = [card for section in called[0] for card in section[2]]
     assert any(title == "WebUI 图库管理" for title, _ in cards)
     assert any(title == "/画廊帮助详细" for title, _ in cards)
+    assert any("/贡献榜" in title + description for title, description in cards)
     assert len(cards) <= 11
 
 
