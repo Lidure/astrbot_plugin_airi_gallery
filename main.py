@@ -292,6 +292,7 @@ DEFAULT_CATEGORY = "default"
 VIEW_RANGE_MAX = 50
 UPLOAD_BATCH_MAX = 100
 UPLOAD_ACK_DELAY_SECONDS = 3.0
+UPLOAD_BATCH_COMPARE_MAX = 20
 REMOTE_DELETE_CONFIRM_TTL = 300
 REMOTE_DELETE_PREVIEW_LIMIT = 20
 SIMILAR_UPLOAD_CONFIRM_TTL = 300
@@ -4144,6 +4145,65 @@ class Main(Star):
                             f"发送查重候选回退图失败 {match.path}: {send_exc}"
                         )
 
+    async def _send_batch_upload_comparisons(
+        self, event: AstrMessageEvent, conflicts: list[tuple]
+    ) -> None:
+        """Send at most one detail message; never fall back to individual sends."""
+        if not conflicts:
+            return
+        try:
+            from astrbot.api.message_components import Plain, Node, Nodes
+            bot_id = str(getattr(event.message_obj, "self_id", None) or "0")
+            output_dir = self._prepare_generated_output_dir()
+            entries = []
+            for position, match, is_exact, image_bytes in conflicts[:UPLOAD_BATCH_COMPARE_MAX]:
+                relation = "完全重复" if is_exact else "相似图片"
+                label = f"第 {position} 张 · {relation} · {self._upload_match_label(match)}"
+                content = [Plain(label)]
+                try:
+                    # Exact matches have the same content, so no remote preview fetch is needed.
+                    candidate_bytes = image_bytes if is_exact else await asyncio.to_thread(
+                        self._load_upload_match_preview_bytes_sync, match
+                    )
+                    output_path = output_dir / f"qq_upload_compare_{time.time_ns()}_{position}.png"
+                    await asyncio.to_thread(
+                        _build_upload_comparison_card,
+                        candidate_bytes,
+                        image_bytes,
+                        output_path,
+                        candidate_title="库内图片",
+                        candidate_detail=self._upload_match_label(match),
+                        pending_title="待上传图片",
+                        pending_detail=f"提取顺序第 {position} 张",
+                    )
+                    content.append(Image.fromFileSystem(str(output_path)))
+                except Exception as exc:
+                    logger.warning("[Gallery] 批量查重对比图生成失败：%s", type(exc).__name__)
+                    content.append(Plain("（对比图生成失败）"))
+                entries.append(content)
+            if len(conflicts) > UPLOAD_BATCH_COMPARE_MAX:
+                remaining = [
+                    f"第 {position} 张：{self._upload_match_label(match)}"
+                    for position, match, _, _ in conflicts[UPLOAD_BATCH_COMPARE_MAX:]
+                ]
+                entries.append([Plain(
+                    f"其余 {len(remaining)} 张仅列出匹配信息，以限制转发大小：\n"
+                    + "；".join(remaining)
+                )])
+            if len(conflicts) <= 2:
+                chain = []
+                for content in entries:
+                    chain.extend(content)
+                await event.send(event.chain_result(chain))
+            else:
+                nodes = [
+                    Node(uin=bot_id, name="Airi 画廊", content=content)
+                    for content in entries
+                ]
+                await event.send(event.chain_result([Nodes(nodes)]))
+        except Exception as exc:
+            logger.warning("[Gallery] 批量查重详情发送失败，保留汇总结果：%s", type(exc).__name__)
+
     def _cache_similar_upload(
         self,
         event: AstrMessageEvent,
@@ -4346,6 +4406,7 @@ class Main(Star):
             batch_candidate_names: list[str] = []
             batch_candidate_positions: list[int] = []
             similar_positions: list[int] = []
+            batch_conflicts: list[tuple] = []
             for source_position, (source_path, image_bytes) in enumerate(all_images, start=1):
                 try:
                     image_bytes, was_compressed = compress_large_upload_image(image_bytes)
@@ -4379,7 +4440,11 @@ class Main(Star):
                 if target_path is None:
                     if decision.reason == "exact_duplicate":
                         exact_count += 1
-                        if not is_batch:
+                        if is_batch:
+                            match = getattr(decision, "exact_match", None)
+                            if match is not None:
+                                batch_conflicts.append((batch_candidate_positions[candidate_index], match, True, image_bytes))
+                        else:
                             await stop_notice()
                             await self._send_upload_decision_hint(
                                 event,
@@ -4394,6 +4459,9 @@ class Main(Star):
                             # Batch uploads never create an ambiguous force-confirmation
                             # or send comparison cards. Re-submit individually to review.
                             similar_positions.append(batch_candidate_positions[candidate_index])
+                            matches = getattr(decision, "similar_matches", ())
+                            if matches:
+                                batch_conflicts.append((batch_candidate_positions[candidate_index], matches[0], False, image_bytes))
                             continue
                         self._cache_similar_upload(
                             event,
@@ -4439,6 +4507,8 @@ class Main(Star):
                     )
                 else:
                     parts.append("1 张相似图片等待 /强制上传 确认")
+            if batch_conflicts:
+                parts.append("查重详情将集中发送（转发失败时仅保留本汇总）")
             if compressed_count:
                 parts.append(f"已自动压缩大图 {compressed_count} 张")
             if invalid_count:
@@ -4449,6 +4519,8 @@ class Main(Star):
             await self._send_chat_upload_success(
                 event, "；".join(parts) + "。", len(uploaded)
             )
+            if batch_conflicts:
+                await self._send_batch_upload_comparisons(event, batch_conflicts)
         finally:
             await stop_notice()
 
