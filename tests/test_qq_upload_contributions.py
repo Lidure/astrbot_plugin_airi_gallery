@@ -340,3 +340,81 @@ def test_force_similar_success_counts_one_and_failure_does_not(tmp_path):
     _run_with_fake_components(method(plugin, failed))
     assert "远程上传或感知索引更新失败" in failed.sent[0][1]
     assert QQContributionStore(plugin.qq_contributions.path).add("123456", 1) == 2
+
+
+def test_batch_mixed_duplicates_and_similar_continue_and_reply_only_once(tmp_path):
+    decisions = [
+        (None, SimpleNamespace(reason="exact_duplicate")),
+        (None, SimpleNamespace(reason="similar")),
+        (tmp_path / "airi" / "1.png", SimpleNamespace(reason="ok")),
+        (None, SimpleNamespace(reason="similar")),
+        (tmp_path / "airi" / "2.png", SimpleNamespace(reason="ok")),
+    ]
+    plugin = upload_plugin(tmp_path, outcomes=decisions)
+
+    async def images(event):
+        return [(f"{n}.png", bytes([n])) for n in range(1, 6)]
+
+    async def forbidden_hint(*args, **kwargs):
+        pytest.fail("batch must not send individual comparison messages")
+
+    def store(*args, **kwargs):
+        assert kwargs["stop_on_similar"] is False
+        return decisions
+
+    plugin._get_reply_images = images
+    plugin._store_unique_image_batch = store
+    plugin._send_upload_decision_hint = forbidden_hint
+    plugin._cache_similar_upload = lambda **kwargs: pytest.fail("ambiguous confirmation")
+    event = FakeEvent(message_id=501)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    message = event.sent[0][1][1].text
+    assert "成功上传 2 张" in message
+    assert "完全重复 1 张" in message
+    assert "相似图片 2 张" in message
+    assert "第 2、4 张" in message
+    assert "累计贡献 2 张" in message
+
+
+def test_large_duplicate_batch_never_renders_or_sends_individual_hints(tmp_path):
+    plugin = upload_plugin(
+        tmp_path, outcomes=[(None, SimpleNamespace(reason="exact_duplicate"))] * 100
+    )
+
+    async def images(event):
+        return [(f"{n}.png", bytes([n])) for n in range(105)]
+
+    async def forbidden_hint(*args, **kwargs):
+        pytest.fail("batch duplicate feedback must be aggregated")
+
+    plugin._get_reply_images = images
+    plugin._send_upload_decision_hint = forbidden_hint
+    event = FakeEvent(message_id=502)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    message = event.sent[0][1]
+    assert "完全重复 100 张" in message
+    assert "剩余 5 张未处理" in message
+    assert not plugin.qq_contributions.path.exists()
+
+
+def test_single_duplicate_keeps_comparison_hint(tmp_path):
+    plugin = upload_plugin(
+        tmp_path, outcomes=[(None, SimpleNamespace(reason="exact_duplicate"))]
+    )
+    calls = []
+
+    async def images(event):
+        return [("one.png", b"a")]
+
+    async def hint(*args, **kwargs):
+        calls.append(kwargs)
+
+    plugin._get_reply_images = images
+    plugin._send_upload_decision_hint = hint
+    event = FakeEvent(message_id=503)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(calls) == 1
+    assert calls[0]["pending_image_bytes"] == b"a"
+    assert "完全重复 1 张" in event.sent[-1][1]
