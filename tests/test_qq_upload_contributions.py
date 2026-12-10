@@ -247,11 +247,12 @@ def upload_plugin(tmp_path, *, committed=True, outcomes=None):
     return contributor
 
 
-def upload_method():
+def upload_method(ack_delay=3.0):
     return main_method(
         "_handle_upload",
         {
             "UPLOAD_BATCH_MAX": 100,
+            "UPLOAD_ACK_DELAY_SECONDS": ack_delay,
             "compress_large_upload_image": lambda image: (image, False),
             "validate_image_payload": lambda image: SimpleNamespace(extension=".png", content=image),
             "UploadPayloadTooLarge": ValueError,
@@ -418,3 +419,80 @@ def test_single_duplicate_keeps_comparison_hint(tmp_path):
     assert len(calls) == 1
     assert calls[0]["pending_image_bytes"] == b"a"
     assert "完全重复 1 张" in event.sent[-1][1]
+
+
+def test_slow_extraction_acknowledges_once_before_final_result(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=601)
+
+    async def exercise():
+        seen_notice = asyncio.Event()
+        original_send = event.send
+
+        async def send(result):
+            await original_send(result)
+            if result[0] == "plain" and "已收到投稿请求" in result[1]:
+                seen_notice.set()
+
+        async def images(_event):
+            await asyncio.wait_for(seen_notice.wait(), timeout=1)
+            return [("one.png", b"a"), ("two.png", b"b")]
+
+        event.send = send
+        plugin._get_reply_images = images
+        await upload_method(ack_delay=0.01)(plugin, event, "airi")
+        await asyncio.sleep(0.03)
+
+    _run_with_fake_components(exercise())
+    assert len(event.sent) == 2
+    assert "已收到投稿请求" in event.sent[0][1]
+    assert "成功上传 2 张" in event.sent[1][1][1].text
+
+
+def test_fast_upload_no_late_acknowledgement(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=602)
+
+    async def exercise():
+        await upload_method(ack_delay=0.1)(plugin, event, "airi")
+        await asyncio.sleep(0.15)
+
+    _run_with_fake_components(exercise())
+    assert len(event.sent) == 1
+    assert "成功上传 2 张" in event.sent[0][1][1].text
+
+
+def test_slow_failed_extraction_has_notice_then_error(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=603)
+
+    async def images(_event):
+        await asyncio.sleep(0.06)
+        return []
+
+    plugin._get_reply_images = images
+    _run_with_fake_components(upload_method(ack_delay=0.01)(plugin, event, "airi"))
+    assert len(event.sent) == 2
+    assert "已收到投稿请求" in event.sent[0][1]
+    assert "请先回复图片" in event.sent[1][1]
+
+
+def test_acknowledgement_send_failure_does_not_block_upload(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=604)
+    original_send = event.send
+
+    async def images(_event):
+        await asyncio.sleep(0.06)
+        return [("one.png", b"a"), ("two.png", b"b")]
+
+    async def send(result):
+        if result[0] == "plain" and "已收到投稿请求" in result[1]:
+            raise RuntimeError("adapter unavailable")
+        await original_send(result)
+
+    plugin._get_reply_images = images
+    event.send = send
+    _run_with_fake_components(upload_method(ack_delay=0.01)(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    assert "成功上传 2 张" in event.sent[0][1][1].text
