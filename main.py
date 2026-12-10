@@ -302,7 +302,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.18"
+CURRENT_PLUGIN_VERSION = "v2.12.19"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -4284,7 +4284,9 @@ class Main(Star):
         if not all_images:
             await event.send(event.plain_result("请先回复图片、多图或合并转发聊天记录，再发送 /上传<分类>。"))
             return
-        if len(all_images) > UPLOAD_BATCH_MAX:
+        is_batch = len(all_images) > 1
+        overflow_count = max(0, len(all_images) - UPLOAD_BATCH_MAX)
+        if overflow_count:
             all_images = all_images[:UPLOAD_BATCH_MAX]
 
         category_name = category_dir.name
@@ -4307,7 +4309,9 @@ class Main(Star):
         compressed_count = 0
         batch_candidates: list[tuple[str, bytes]] = []
         batch_candidate_names: list[str] = []
-        for source_path, image_bytes in all_images:
+        batch_candidate_positions: list[int] = []
+        similar_positions: list[int] = []
+        for source_position, (source_path, image_bytes) in enumerate(all_images, start=1):
             try:
                 image_bytes, was_compressed = compress_large_upload_image(image_bytes)
                 if was_compressed:
@@ -4318,6 +4322,7 @@ class Main(Star):
                 continue
             batch_candidates.append((validated.extension, validated.content))
             batch_candidate_names.append(Path(source_path).name)
+            batch_candidate_positions.append(source_position)
 
         outcomes = self._store_unique_image_batch(
             category_dir,
@@ -4326,7 +4331,7 @@ class Main(Star):
             remote_records=remote_records,
             remote_checked=True,
             min_index=remote_max_index + 1,
-            stop_on_similar=True,
+            stop_on_similar=False,
         )
         for candidate_index, ((suffix, image_bytes), (target_path, decision)) in enumerate(
             zip(batch_candidates, outcomes)
@@ -4339,15 +4344,21 @@ class Main(Star):
             if target_path is None:
                 if decision.reason == "exact_duplicate":
                     exact_count += 1
-                    await self._send_upload_decision_hint(
-                        event,
-                        decision,
-                        pending_image_bytes=image_bytes,
-                        pending_name=pending_name,
-                    )
+                    if not is_batch:
+                        await self._send_upload_decision_hint(
+                            event,
+                            decision,
+                            pending_image_bytes=image_bytes,
+                            pending_name=pending_name,
+                        )
                     continue
                 if decision.reason == "similar":
                     similar_count += 1
+                    if is_batch:
+                        # Batch uploads never create an ambiguous force-confirmation
+                        # or send comparison cards. Re-submit individually to review.
+                        similar_positions.append(batch_candidate_positions[candidate_index])
+                        continue
                     self._cache_similar_upload(
                         event,
                         category=category_name,
@@ -4380,11 +4391,22 @@ class Main(Star):
         if exact_count:
             parts.append(f"完全重复 {exact_count} 张已拦截")
         if similar_count:
-            parts.append("1 张相似图片等待 /强制上传 确认")
+            if is_batch:
+                positions = "、".join(str(n) for n in similar_positions[:8])
+                if similar_count > 8:
+                    positions += " 等"
+                parts.append(
+                    f"相似图片 {similar_count} 张已跳过（提取顺序：第 {positions} 张），"
+                    "如需确认请单独引用对应图片重新上传"
+                )
+            else:
+                parts.append("1 张相似图片等待 /强制上传 确认")
         if compressed_count:
             parts.append(f"已自动压缩大图 {compressed_count} 张")
         if invalid_count:
             parts.append(f"无效或过大 {invalid_count} 张已跳过")
+        if overflow_count:
+            parts.append(f"超过单次 {UPLOAD_BATCH_MAX} 张上限，剩余 {overflow_count} 张未处理")
         await self._send_chat_upload_success(
             event, "；".join(parts) + "。", len(uploaded)
         )
