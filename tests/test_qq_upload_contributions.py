@@ -496,3 +496,88 @@ def test_acknowledgement_send_failure_does_not_block_upload(tmp_path):
     _run_with_fake_components(upload_method(ack_delay=0.01)(plugin, event, "airi"))
     assert len(event.sent) == 1
     assert "成功上传 2 张" in event.sent[0][1][1].text
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 100])
+def test_batch_comparison_message_is_bounded(tmp_path, count):
+    fake = types.ModuleType("astrbot.api.message_components")
+    fake.Plain = FakePlain
+    fake.Node = lambda **kw: SimpleNamespace(**kw)
+    fake.Nodes = lambda nodes: SimpleNamespace(nodes=nodes)
+    image = SimpleNamespace(fromFileSystem=lambda path: path)
+    rendered = []
+    def render(*args, **kwargs):
+        rendered.append(args)
+    plugin = SimpleNamespace(
+        _prepare_generated_output_dir=lambda: tmp_path,
+        _upload_match_label=lambda match: f"#{match.number}",
+        _load_upload_match_preview_bytes_sync=lambda match: b"candidate",
+    )
+    event = FakeEvent()
+    handler = main_method("_send_batch_upload_comparisons", {
+        "UPLOAD_BATCH_COMPARE_MAX": 20,
+        "_build_upload_comparison_card": render,
+        "Image": image,
+    })
+    conflicts = [(n, SimpleNamespace(number=n), n % 2 == 0, b"pending")
+                 for n in range(1, count + 1)]
+    with patch.dict(sys.modules, {"astrbot.api.message_components": fake}):
+        asyncio.run(handler(plugin, event, conflicts))
+    assert len(event.sent) == 1
+    assert len(rendered) == min(count, 20)
+    chain = event.sent[0][1]
+    if count <= 2:
+        assert len(chain) == count * 2
+    else:
+        assert len(chain) == 1
+        nodes = chain[0].nodes
+        assert len(nodes) == min(count, 20) + int(count > 20)
+        if count > 20:
+            assert "#100" in nodes[-1].content[0].text
+    assert rendered[0][0] == b"candidate"
+    if count >= 2:
+        assert rendered[1][0] == b"pending"
+
+
+def test_batch_forward_failure_does_not_resend(tmp_path):
+    fake = types.ModuleType("astrbot.api.message_components")
+    fake.Plain = FakePlain
+    fake.Node = lambda **kw: SimpleNamespace(**kw)
+    fake.Nodes = lambda nodes: SimpleNamespace(nodes=nodes)
+    event = FakeEvent()
+    attempts = []
+    async def fail(result):
+        attempts.append(result)
+        raise RuntimeError("forward unavailable")
+    event.send = fail
+    plugin = SimpleNamespace(
+        _prepare_generated_output_dir=lambda: tmp_path,
+        _upload_match_label=lambda match: "#1",
+    )
+    handler = main_method("_send_batch_upload_comparisons", {
+        "UPLOAD_BATCH_COMPARE_MAX": 20,
+        "_build_upload_comparison_card": lambda *a, **kw: None,
+        "Image": SimpleNamespace(fromFileSystem=lambda path: path),
+    })
+    with patch.dict(sys.modules, {"astrbot.api.message_components": fake}):
+        asyncio.run(handler(plugin, event, [(n, object(), True, b"a") for n in range(3)]))
+    assert len(attempts) == 1
+
+
+def test_batch_comparisons_follow_summary_and_commit(tmp_path):
+    match = SimpleNamespace(number=42)
+    plugin = upload_plugin(tmp_path, outcomes=[
+        (None, SimpleNamespace(reason="exact_duplicate", exact_match=match)),
+        (tmp_path / "airi" / "1.png", SimpleNamespace(reason="ok")),
+    ])
+    event = FakeEvent()
+    sent_conflicts = []
+    async def details(_event, conflicts):
+        assert len(event.sent) == 1
+        assert "成功上传 1 张" in event.sent[0][1][1].text
+        sent_conflicts.extend(conflicts)
+        await event.send(event.plain_result("查重详情"))
+    plugin._send_batch_upload_comparisons = details
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 2
+    assert sent_conflicts == [(1, match, True, b"a")]
