@@ -247,11 +247,12 @@ def upload_plugin(tmp_path, *, committed=True, outcomes=None):
     return contributor
 
 
-def upload_method():
+def upload_method(ack_delay=3.0):
     return main_method(
         "_handle_upload",
         {
             "UPLOAD_BATCH_MAX": 100,
+            "UPLOAD_ACK_DELAY_SECONDS": ack_delay,
             "compress_large_upload_image": lambda image: (image, False),
             "validate_image_payload": lambda image: SimpleNamespace(extension=".png", content=image),
             "UploadPayloadTooLarge": ValueError,
@@ -340,3 +341,243 @@ def test_force_similar_success_counts_one_and_failure_does_not(tmp_path):
     _run_with_fake_components(method(plugin, failed))
     assert "远程上传或感知索引更新失败" in failed.sent[0][1]
     assert QQContributionStore(plugin.qq_contributions.path).add("123456", 1) == 2
+
+
+def test_batch_mixed_duplicates_and_similar_continue_and_reply_only_once(tmp_path):
+    decisions = [
+        (None, SimpleNamespace(reason="exact_duplicate")),
+        (None, SimpleNamespace(reason="similar")),
+        (tmp_path / "airi" / "1.png", SimpleNamespace(reason="ok")),
+        (None, SimpleNamespace(reason="similar")),
+        (tmp_path / "airi" / "2.png", SimpleNamespace(reason="ok")),
+    ]
+    plugin = upload_plugin(tmp_path, outcomes=decisions)
+
+    async def images(event):
+        return [(f"{n}.png", bytes([n])) for n in range(1, 6)]
+
+    async def forbidden_hint(*args, **kwargs):
+        pytest.fail("batch must not send individual comparison messages")
+
+    def store(*args, **kwargs):
+        assert kwargs["stop_on_similar"] is False
+        return decisions
+
+    plugin._get_reply_images = images
+    plugin._store_unique_image_batch = store
+    plugin._send_upload_decision_hint = forbidden_hint
+    plugin._cache_similar_upload = lambda **kwargs: pytest.fail("ambiguous confirmation")
+    event = FakeEvent(message_id=501)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    message = event.sent[0][1][1].text
+    assert "成功上传 2 张" in message
+    assert "完全重复 1 张" in message
+    assert "相似图片 2 张" in message
+    assert "第 2、4 张" in message
+    assert "累计贡献 2 张" in message
+
+
+def test_large_duplicate_batch_never_renders_or_sends_individual_hints(tmp_path):
+    plugin = upload_plugin(
+        tmp_path, outcomes=[(None, SimpleNamespace(reason="exact_duplicate"))] * 100
+    )
+
+    async def images(event):
+        return [(f"{n}.png", bytes([n])) for n in range(105)]
+
+    async def forbidden_hint(*args, **kwargs):
+        pytest.fail("batch duplicate feedback must be aggregated")
+
+    plugin._get_reply_images = images
+    plugin._send_upload_decision_hint = forbidden_hint
+    event = FakeEvent(message_id=502)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    message = event.sent[0][1]
+    assert "完全重复 100 张" in message
+    assert "剩余 5 张未处理" in message
+    assert not plugin.qq_contributions.path.exists()
+
+
+def test_single_duplicate_keeps_comparison_hint(tmp_path):
+    plugin = upload_plugin(
+        tmp_path, outcomes=[(None, SimpleNamespace(reason="exact_duplicate"))]
+    )
+    calls = []
+
+    async def images(event):
+        return [("one.png", b"a")]
+
+    async def hint(*args, **kwargs):
+        calls.append(kwargs)
+
+    plugin._get_reply_images = images
+    plugin._send_upload_decision_hint = hint
+    event = FakeEvent(message_id=503)
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(calls) == 1
+    assert calls[0]["pending_image_bytes"] == b"a"
+    assert "完全重复 1 张" in event.sent[-1][1]
+
+
+def test_slow_extraction_acknowledges_once_before_final_result(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=601)
+
+    async def exercise():
+        seen_notice = asyncio.Event()
+        original_send = event.send
+
+        async def send(result):
+            await original_send(result)
+            if result[0] == "plain" and "已收到投稿请求" in result[1]:
+                seen_notice.set()
+
+        async def images(_event):
+            await asyncio.wait_for(seen_notice.wait(), timeout=1)
+            return [("one.png", b"a"), ("two.png", b"b")]
+
+        event.send = send
+        plugin._get_reply_images = images
+        await upload_method(ack_delay=0.01)(plugin, event, "airi")
+        await asyncio.sleep(0.03)
+
+    _run_with_fake_components(exercise())
+    assert len(event.sent) == 2
+    assert "已收到投稿请求" in event.sent[0][1]
+    assert "成功上传 2 张" in event.sent[1][1][1].text
+
+
+def test_fast_upload_no_late_acknowledgement(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=602)
+
+    async def exercise():
+        await upload_method(ack_delay=0.1)(plugin, event, "airi")
+        await asyncio.sleep(0.15)
+
+    _run_with_fake_components(exercise())
+    assert len(event.sent) == 1
+    assert "成功上传 2 张" in event.sent[0][1][1].text
+
+
+def test_slow_failed_extraction_has_notice_then_error(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=603)
+
+    async def images(_event):
+        await asyncio.sleep(0.06)
+        return []
+
+    plugin._get_reply_images = images
+    _run_with_fake_components(upload_method(ack_delay=0.01)(plugin, event, "airi"))
+    assert len(event.sent) == 2
+    assert "已收到投稿请求" in event.sent[0][1]
+    assert "请先回复图片" in event.sent[1][1]
+
+
+def test_acknowledgement_send_failure_does_not_block_upload(tmp_path):
+    plugin = upload_plugin(tmp_path)
+    event = FakeEvent(message_id=604)
+    original_send = event.send
+
+    async def images(_event):
+        await asyncio.sleep(0.06)
+        return [("one.png", b"a"), ("two.png", b"b")]
+
+    async def send(result):
+        if result[0] == "plain" and "已收到投稿请求" in result[1]:
+            raise RuntimeError("adapter unavailable")
+        await original_send(result)
+
+    plugin._get_reply_images = images
+    event.send = send
+    _run_with_fake_components(upload_method(ack_delay=0.01)(plugin, event, "airi"))
+    assert len(event.sent) == 1
+    assert "成功上传 2 张" in event.sent[0][1][1].text
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 100])
+def test_batch_comparison_message_is_bounded(tmp_path, count):
+    fake = types.ModuleType("astrbot.api.message_components")
+    fake.Plain = FakePlain
+    fake.Node = lambda **kw: SimpleNamespace(**kw)
+    fake.Nodes = lambda nodes: SimpleNamespace(nodes=nodes)
+    image = SimpleNamespace(fromFileSystem=lambda path: path)
+    rendered = []
+    def render(*args, **kwargs):
+        rendered.append(args)
+    plugin = SimpleNamespace(
+        _prepare_generated_output_dir=lambda: tmp_path,
+        _upload_match_label=lambda match: f"#{match.number}",
+        _load_upload_match_preview_bytes_sync=lambda match: b"candidate",
+    )
+    event = FakeEvent()
+    handler = main_method("_send_batch_upload_comparisons", {
+        "UPLOAD_BATCH_COMPARE_MAX": 20,
+        "_build_upload_comparison_card": render,
+        "Image": image,
+    })
+    conflicts = [(n, SimpleNamespace(number=n), n % 2 == 0, b"pending")
+                 for n in range(1, count + 1)]
+    with patch.dict(sys.modules, {"astrbot.api.message_components": fake}):
+        asyncio.run(handler(plugin, event, conflicts))
+    assert len(event.sent) == 1
+    assert len(rendered) == min(count, 20)
+    chain = event.sent[0][1]
+    if count <= 2:
+        assert len(chain) == count * 2
+    else:
+        assert len(chain) == 1
+        nodes = chain[0].nodes
+        assert len(nodes) == min(count, 20) + int(count > 20)
+        if count > 20:
+            assert "#100" in nodes[-1].content[0].text
+    assert rendered[0][0] == b"candidate"
+    if count >= 2:
+        assert rendered[1][0] == b"pending"
+
+
+def test_batch_forward_failure_does_not_resend(tmp_path):
+    fake = types.ModuleType("astrbot.api.message_components")
+    fake.Plain = FakePlain
+    fake.Node = lambda **kw: SimpleNamespace(**kw)
+    fake.Nodes = lambda nodes: SimpleNamespace(nodes=nodes)
+    event = FakeEvent()
+    attempts = []
+    async def fail(result):
+        attempts.append(result)
+        raise RuntimeError("forward unavailable")
+    event.send = fail
+    plugin = SimpleNamespace(
+        _prepare_generated_output_dir=lambda: tmp_path,
+        _upload_match_label=lambda match: "#1",
+    )
+    handler = main_method("_send_batch_upload_comparisons", {
+        "UPLOAD_BATCH_COMPARE_MAX": 20,
+        "_build_upload_comparison_card": lambda *a, **kw: None,
+        "Image": SimpleNamespace(fromFileSystem=lambda path: path),
+    })
+    with patch.dict(sys.modules, {"astrbot.api.message_components": fake}):
+        asyncio.run(handler(plugin, event, [(n, object(), True, b"a") for n in range(3)]))
+    assert len(attempts) == 1
+
+
+def test_batch_comparisons_follow_summary_and_commit(tmp_path):
+    match = SimpleNamespace(number=42)
+    plugin = upload_plugin(tmp_path, outcomes=[
+        (None, SimpleNamespace(reason="exact_duplicate", exact_match=match)),
+        (tmp_path / "airi" / "1.png", SimpleNamespace(reason="ok")),
+    ])
+    event = FakeEvent()
+    sent_conflicts = []
+    async def details(_event, conflicts):
+        assert len(event.sent) == 1
+        assert "成功上传 1 张" in event.sent[0][1][1].text
+        sent_conflicts.extend(conflicts)
+        await event.send(event.plain_result("查重详情"))
+    plugin._send_batch_upload_comparisons = details
+    _run_with_fake_components(upload_method()(plugin, event, "airi"))
+    assert len(event.sent) == 2
+    assert sent_conflicts == [(1, match, True, b"a")]

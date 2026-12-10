@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.18-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.19-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -428,6 +428,11 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.19
+
+- **慢速投稿受理提示**：上传命令通过权限及分类检查后，若 3 秒仍未完成，最多发送一次受理提示；快速任务直接回复结果。提示失败不影响上传，最终结果前停止提示，防止倒序回复。
+- **QQ 批量投稿防刷屏**：多图及合并转发上传时，完全重复和相似图片静默跳过，继续检查剩余图片；全部处理及同步完成后仅汇总一次成功、重复、相似、无效及超限数量，不再逐张发送查重文字和对比图。上传汇总后，1～2 张冲突的对比图集中在一条消息，3 张及以上使用一条合并转发（最多 20 张对比图，剩余列出匹配信息），失败不逐张补发。相似图片需单独引用重新上传确认，单图查重对比与强制上传机制不变；仅成功提交的新图计入贡献。
+
 ### v2.12.18
 
 - **随机看图短时防重复**：单张看分类、批量看分类、看随机图片及 /抽表情共享同用户同会话的 5 分钟内存记录。优先未看过的文件，图片不足时补充最早看过的文件；并发请求预留选中图片，发送失败释放预留，仅记录成功发送的文件。仍支持原有数量上限和发送模式，可在设置中关闭，指定查看不受影响。
