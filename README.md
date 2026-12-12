@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.19-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.20-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -428,6 +428,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.20
+
+- **WebUI 图片增量更新**：删除、单张移动及批量移动后保留未变化的图片节点和 Blob URL，仅刷新列表元数据及新补入的图片；保持当前页，必要时退回最后一页，失败保留原图。
+
 ### v2.12.19
 
 - **慢速投稿受理提示**：上传命令通过权限及分类检查后，若 3 秒仍未完成，最多发送一次受理提示；快速任务直接回复结果。提示失败不影响上传，最终结果前停止提示，防止倒序回复。

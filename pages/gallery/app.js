@@ -1164,10 +1164,11 @@ moveContinue.addEventListener("click", async () => {
     clearImageCache(state.source);
     clearImageCache(state.target);
     clearImageCache(ALL_CATEGORY);
-    currentPage = 1;
     updateMoveSelectionUI();
     showMsg("已移动 " + result.moved + " 张到「" + state.target + "」");
-    await Promise.all([loadCats(), loadImgs()]);
+    await Promise.all([loadCats(), refreshAfterImageMutation(
+      state.source, state.names, state.target
+    )]);
   } catch (error) {
     // Confirm consumes its ticket server-side, even when the transaction failed.
     state.ticket = "";
@@ -1352,7 +1353,35 @@ function clearImageCache(category = "") {
   }
 }
 
-async function loadImgs() {
+function gridImageKey(category, name) {
+  return JSON.stringify([category, name]);
+}
+
+function removeGridCard(card) {
+  const image = card.querySelector("img");
+  if (image) {
+    gridImageObserver?.unobserve(image);
+    revokeGridImageUrl(image);
+    image.removeAttribute("src");
+  }
+  card.remove();
+}
+
+// Only confirmed mutations remove cards. The server remains authoritative for
+// ordering, totals, pagination and names assigned in the destination category.
+async function refreshAfterImageMutation(source, names, target = "") {
+  if (currentCat !== source && (!target || currentCat !== target) && currentCat !== ALL_CATEGORY) return;
+  const removed = new Set(names);
+  for (const card of grid.querySelectorAll(".grid-item")) {
+    const image = card.querySelector("img");
+    if (image?.dataset.category === source && removed.has(image.dataset.name)) {
+      removeGridCard(card);
+    }
+  }
+  await loadImgs({ preserveGrid: true });
+}
+
+async function loadImgs({ preserveGrid = false } = {}) {
   const requestId = ++gridRequestId;
   if (!currentCat) {
     releaseGridImageResources();
@@ -1363,12 +1392,14 @@ async function loadImgs() {
   const allMode = currentCat === ALL_CATEGORY;
   const cacheKey = JSON.stringify([currentCat, currentPage, perPage, sortMode]);
   if (imgCache[cacheKey]) {
-    renderGrid(imgCache[cacheKey]);
+    renderGrid({ ...imgCache[cacheKey], preserveGrid });
     renderPagination();
     return;
   }
-  releaseGridImageResources();
-  grid.innerHTML = '<div class="empty">加载中...</div>';
+  if (!preserveGrid) {
+    releaseGridImageResources();
+    grid.innerHTML = '<div class="empty">加载中...</div>';
+  }
   try {
     const params = {
       page: currentPage,
@@ -1383,14 +1414,18 @@ async function loadImgs() {
     totalPages = Math.max(1, Math.ceil(total / perPage));
     if (currentPage > totalPages) {
       currentPage = totalPages;
-      void loadImgs();
+      await loadImgs({ preserveGrid });
       return;
     }
     imgCache[cacheKey] = { imgs: images, total };
-    renderGrid(imgCache[cacheKey]);
+    renderGrid({ ...imgCache[cacheKey], preserveGrid });
     renderPagination();
   } catch (error) {
     if (requestId !== gridRequestId) return;
+    if (preserveGrid) {
+      showMsg("操作已完成，但列表更新失败，请切换分类或刷新重试", false);
+      return;
+    }
     releaseGridImageResources();
     grid.innerHTML = '<div class="empty">加载失败，请稍后重试</div>';
     pager.hidden = true;
@@ -1400,8 +1435,27 @@ async function loadImgs() {
 function renderGrid(data) {
   const images = data.imgs;
   grid.classList.toggle("move-selecting", moveMode);
-  releaseGridImageResources();
-  grid.replaceChildren();
+  const scope = currentCat === ALL_CATEGORY ? "all" : "category";
+  if (!data.preserveGrid || grid.dataset.scope !== scope) {
+    releaseGridImageResources();
+    grid.replaceChildren();
+    grid.dataset.scope = scope;
+  }
+  const keyForItem = item => gridImageKey(
+    String(item.category || (currentCat === ALL_CATEGORY ? "" : currentCat)),
+    String(item.name || "")
+  );
+  const wanted = new Set(images.map(keyForItem));
+  const retained = new Map();
+  for (const child of [...grid.children]) {
+    const image = child.classList.contains("grid-item") ? child.querySelector("img") : null;
+    const key = image && gridImageKey(image.dataset.category, image.dataset.name);
+    if (!key || !wanted.has(key) || retained.has(key)) {
+      removeGridCard(child);
+    } else {
+      retained.set(key, child);
+    }
+  }
   if (!images.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
@@ -1410,7 +1464,16 @@ function renderGrid(data) {
     return;
   }
 
+  let position = 0;
   for (const item of images) {
+    const previous = retained.get(keyForItem(item));
+    if (previous) {
+      const at = grid.children[position] || null;
+      if (at !== previous) grid.insertBefore(previous, at);
+      updateMoveCard(previous);
+      position += 1;
+      continue;
+    }
     const name = String(item.name || "");
     const itemCategory = String(item.category || (currentCat === ALL_CATEGORY ? "" : currentCat));
     const indexMatch = name.match(/^(\d+)/);
@@ -1447,8 +1510,8 @@ function renderGrid(data) {
         if (result?.ok === false) throw new Error(result.error || "删除失败");
         clearImageCache(category);
         clearImageCache(ALL_CATEGORY);
-        await loadImgs();
         showMsg(`已删除 ${name}`);
+        await refreshAfterImageMutation(category, [name]);
       } catch (error) {
         deleteButton.disabled = false;
         showMsg(error.message || "删除失败", false);
@@ -1495,7 +1558,8 @@ function renderGrid(data) {
       categoryChip.title = `分类：${itemCategory}`;
       imageItem.appendChild(categoryChip);
     }
-    grid.appendChild(imageItem);
+    grid.insertBefore(imageItem, grid.children[position] || null);
+    position += 1;
     updateMoveCard(imageItem);
     observeGridImage(image);
   }
