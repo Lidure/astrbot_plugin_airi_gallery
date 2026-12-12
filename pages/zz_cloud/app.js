@@ -2242,18 +2242,21 @@ function applyTheme(theme) {
   themeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
 }
 function getEffectiveTheme() {
-  const saved = localStorage.getItem('gallery-theme');
+  let saved = null;
+  try { saved = localStorage.getItem('gallery-theme'); } catch { /* storage may be blocked */ }
   if (saved) return saved;
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 applyTheme(getEffectiveTheme());
 themeBtn.onclick = () => {
   const next = getEffectiveTheme() === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('gallery-theme', next);
+  try { localStorage.setItem('gallery-theme', next); } catch { /* current page still works */ }
   applyTheme(next);
 };
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (!localStorage.getItem('gallery-theme')) applyTheme(getEffectiveTheme());
+  let saved = null;
+  try { saved = localStorage.getItem('gallery-theme'); } catch { /* storage may be blocked */ }
+  if (!saved) applyTheme(getEffectiveTheme());
 });
 
 // ──────────────────────────────────────────────
