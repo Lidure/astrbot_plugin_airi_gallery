@@ -1392,7 +1392,7 @@ async function loadImgs({ preserveGrid = false } = {}) {
   const allMode = currentCat === ALL_CATEGORY;
   const cacheKey = JSON.stringify([currentCat, currentPage, perPage, sortMode]);
   if (imgCache[cacheKey]) {
-    renderGrid(imgCache[cacheKey]);
+    renderGrid({ ...imgCache[cacheKey], preserveGrid });
     renderPagination();
     return;
   }
@@ -1418,7 +1418,7 @@ async function loadImgs({ preserveGrid = false } = {}) {
       return;
     }
     imgCache[cacheKey] = { imgs: images, total };
-    renderGrid(imgCache[cacheKey]);
+    renderGrid({ ...imgCache[cacheKey], preserveGrid });
     renderPagination();
   } catch (error) {
     if (requestId !== gridRequestId) return;
@@ -1436,7 +1436,7 @@ function renderGrid(data) {
   const images = data.imgs;
   grid.classList.toggle("move-selecting", moveMode);
   const scope = currentCat === ALL_CATEGORY ? "all" : "category";
-  if (grid.dataset.scope !== scope) {
+  if (!data.preserveGrid || grid.dataset.scope !== scope) {
     releaseGridImageResources();
     grid.replaceChildren();
     grid.dataset.scope = scope;
