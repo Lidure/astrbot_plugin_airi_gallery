@@ -23,6 +23,9 @@ let posted = [];
 let finishMovePreview;
 let finishMoveConfirm;
 let moved = false;
+let deleted = false;
+let failDelete = true;
+let imageRequests = [];
 // Simulate the native-dialog restrictions of AstrBot's sandboxed iframe.
 window.confirm = () => false;
 window.prompt = () => null;
@@ -38,13 +41,23 @@ window.AstrBotPluginPage = {
     if (endpoint === "move_images" && data.action === "confirm") {
       return new Promise(resolve => { finishMoveConfirm = result => { moved = true; resolve(result); }; });
     }
+    if (endpoint === "delete_image") {
+      if (failDelete) { failDelete = false; return {ok: false, error: "test failure"}; }
+      deleted = true;
+    }
     return {ok: true};
   },
-  apiGet: async (endpoint) => {
+  apiGet: async (endpoint, params) => {
     if (endpoint === "categories") return {categories: ["demo", "target"]};
-    if (endpoint === "category_images") return moved ? {images: [], total: 0}
-      : {images: [{name: "12.gif", category: "demo", mtime: 1}], total: 1};
-    if (endpoint === "category_image" || endpoint === "category_thumbnail") return preview;
+    if (endpoint === "category_images") {
+      const names = ["12.gif", "13.gif", "14.gif"].filter(
+        name => !(moved && name === "12.gif") && !(deleted && name === "14.gif")
+      );
+      const images = names.map(name => ({name, category: "demo", mtime: 1}));
+      return {images, total: images.length};
+    }
+    if (endpoint === "category_image") { imageRequests.push(params.name); return preview; }
+    if (endpoint === "category_thumbnail") return preview;
     if (endpoint === "sync_conflicts") {
       scans++;
       return {ok: true, count: 1, conflicts: [{
@@ -92,7 +105,14 @@ window.addEventListener("load", async () => {
     if (!sessionStorage.getItem("test-reloaded")) {
       [...document.querySelectorAll("#tabs .tab")].find(t => t.textContent === "demo").click();
       await wait(() => document.querySelector(".move-single:not([hidden])"), "move control rendered");
-      document.querySelector(".move-single:not([hidden])").click();
+      const card = name => document.querySelector('.grid-item[data-name="' + name + '"]');
+      await wait(() => card("13.gif")?.querySelector("img")?.src.startsWith("blob:")
+        && card("14.gif")?.querySelector("img")?.src.startsWith("blob:"), "initial images loaded");
+      const retained = card("13.gif");
+      const retainedImage = retained.querySelector("img");
+      const retainedUrl = retainedImage.src;
+      const originalRequests = imageRequests.filter(name => name === "13.gif").length;
+      card("12.gif").querySelector(".move-single").click();
       document.getElementById("move-target-select").value = "target";
       const move = document.getElementById("move-continue");
       move.click();
@@ -105,7 +125,18 @@ window.addEventListener("load", async () => {
       assert(move.disabled && move.textContent.includes("正在"), "move confirmation lacked visible progress");
       assert(document.getElementById("move-review").textContent.includes("GitHub"), "move status lacked sync context");
       finishMoveConfirm({ok:true,moved:1,remote:true});
-      await wait(() => document.getElementById("move-mask").hidden, "move finished");
+      await wait(() => document.getElementById("move-mask").hidden && !card("12.gif")
+        && !move.disabled, "move finished");
+      assert(card("13.gif") === retained && retainedImage.src === retainedUrl, "move recreated retained image");
+      const deleteCard = card("14.gif");
+      deleteCard.querySelector(".del-btn").click();
+      await wait(() => !deleteCard.querySelector(".del-btn").disabled, "failed delete returned");
+      assert(card("14.gif") === deleteCard, "failed delete removed card");
+      deleteCard.querySelector(".del-btn").click();
+      await wait(() => !card("14.gif"), "delete removed card");
+      await new Promise(resolve => setTimeout(resolve, 200));
+      assert(card("13.gif") === retained && retainedImage.src === retainedUrl, "delete recreated retained image");
+      assert(imageRequests.filter(name => name === "13.gif").length === originalRequests, "retained image requested again");
       document.getElementById("view-conflicts-tab").click();
       await wait(() => document.querySelector(".sync-conflict-side-remote img")?.src.startsWith("blob:"), "preview rendered");
       await wait(async () => (await snapshot())?.conflicts?.[0]?.preview?.remote?.image === image, "preview persisted after cache read and initial write");
