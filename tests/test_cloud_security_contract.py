@@ -78,3 +78,26 @@ def test_cloud_external_javascript_has_valid_syntax():
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_cloud_credential_modes_and_storage_failures():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "--test", "tests/js/cloud_credential_store.test.mjs"],
+        text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_cloud_credential_persistence_requires_explicit_mode_and_exposes_clear():
+    html = (CLOUD_DIR / "index.html").read_text(encoding="utf-8")
+    js = (CLOUD_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'value="session" selected' in html
+    assert 'value="persistent"' in html
+    assert 'id="clear-credential-btn"' in html
+    assert 'clearCredentialBtn.onclick' in js
+    assert "writeCredential(cfg, cfg.credentialMode" in js
+    assert "Never restore legacy tokens" in js
+    assert "credentialScope(readConfigForm())" in js
