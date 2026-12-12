@@ -58,13 +58,23 @@
       </div>
       <div class="field full">
         <label class="field-label">Access Token</label>
-        <input type="password" id="cfg-token" placeholder="ghp_xxxx 或 Gitee 私人令牌" />
+        <input type="password" id="cfg-token" autocomplete="off" spellcheck="false" placeholder="ghp_xxxx 或 Gitee 私人令牌" />
         <div class="hint">公开 GitHub 图库可不填 Token 只读浏览；上传或删除需要 Token。</div>
+      </div>
+      <div class="field full">
+        <label class="field-label" for="cfg-credential-mode">密钥保存方式</label>
+        <select id="cfg-credential-mode" aria-describedby="cfg-credential-hint">
+          <option value="memory">仅本次页面使用</option>
+          <option value="session" selected>本次浏览会话有效（推荐）</option>
+          <option value="persistent">记住密钥（长期保存）</option>
+        </select>
+        <div class="hint" id="cfg-credential-hint" aria-live="polite">刷新页面仍有效，关闭标签页后通常清除。</div>
       </div>
     </div>
     <div class="settings-actions">
       <button class="btn btn-pink" id="save-cfg-btn">💾 保存并连接</button>
       <button class="btn btn-ghost" id="test-cfg-btn">🔍 测试连接</button>
+      <button class="btn btn-ghost" id="clear-credential-btn" type="button">清除密钥</button>
     </div>
   </div>
 

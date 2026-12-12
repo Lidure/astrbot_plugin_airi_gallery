@@ -9,6 +9,7 @@ import { manifestIndexToTree } from './manifest_tree.mjs';
 import { sortBrowseFiles } from './browse_sort.mjs';
 import { previewCloudMove, confirmCloudMove } from './move_transaction.mjs';
 import { previewCloudCategoryDelete, confirmCloudCategoryDelete } from './delete_category_transaction.mjs';
+import { credentialScope, readCredential, writeCredential, DEFAULT_CREDENTIAL_MODE } from './credential_store.mjs';
 
 // ──────────────────────────────────────────────
 // Config & State
@@ -65,6 +66,8 @@ const welcomeCard = $('welcome-card'), uploadCard = $('upload-card'), browseCard
 const cfgPlatform = $('cfg-platform'), cfgOwner = $('cfg-owner'), cfgRepo = $('cfg-repo');
 const cfgBranch = $('cfg-branch'), cfgToken = $('cfg-token'), cfgDefaultGallery = $('cfg-default-gallery');
 const saveCfgBtn = $('save-cfg-btn'), testCfgBtn = $('test-cfg-btn');
+const cfgCredentialMode = $('cfg-credential-mode'), cfgCredentialHint = $('cfg-credential-hint');
+const clearCredentialBtn = $('clear-credential-btn');
 const upSel = $('up-sel'), upInput = $('up-input');
 const dropZone = $('drop'), fileInput = $('file'), previewEl = $('preview');
 const upActions = $('up-actions'), upBtn = $('up-btn'), upCount = $('up-count');
@@ -116,19 +119,22 @@ function loadConfig() {
       owner: typeof parsed.owner === 'string' ? parsed.owner : defaults.owner,
       repo: typeof parsed.repo === 'string' ? parsed.repo : defaults.repo,
       branch: typeof parsed.branch === 'string' ? parsed.branch : defaults.branch,
-      token: '',
     };
-    // Rewrite legacy persisted configs immediately so an old PAT cannot survive an upgrade.
+    // Never restore legacy tokens that were saved without explicit consent.
     if (raw) localStorage.setItem(LS_KEY, JSON.stringify(persistentConfig(loaded)));
-    return loaded;
+    return { ...loaded, ...readCredential(loaded, () => window.sessionStorage, () => window.localStorage) };
   } catch {
-    return { ...defaults, token: '' };
+    return { ...defaults, ...readCredential(defaults, () => window.sessionStorage, () => window.localStorage) };
   }
 }
 
 function saveConfig(cfg) {
-  config = { ...cfg };
-  localStorage.setItem(LS_KEY, JSON.stringify(persistentConfig(cfg)));
+  const saved = writeCredential(cfg, cfg.credentialMode, () => window.sessionStorage, () => window.localStorage);
+  config = { ...cfg, credentialMode: saved.credentialMode };
+  let preferencesSaved = true;
+  try { localStorage.setItem(LS_KEY, JSON.stringify(persistentConfig(cfg))); }
+  catch { preferencesSaved = false; }
+  return saved.ok && preferencesSaved;
 }
 
 function hasReadConfig(cfg = config) {
@@ -165,6 +171,8 @@ function fillConfigUI() {
   cfgRepo.value = config.repo || 'airi-gallery-images';
   cfgBranch.value = config.branch || 'main';
   cfgToken.value = config.token || '';
+  cfgCredentialMode.value = config.credentialMode || DEFAULT_CREDENTIAL_MODE;
+  updateCredentialHint();
   const builtin = cfgDefaultGallery.querySelector("option[value='builtin']");
   cfgDefaultGallery.value = config.platform === builtin.dataset.platform
     && config.owner === builtin.dataset.owner
@@ -2068,6 +2076,33 @@ function getExt(filename) {
 // ──────────────────────────────────────────────
 // Settings
 // ──────────────────────────────────────────────
+function updateCredentialHint() {
+  const hints = {
+    memory: '仅当前页面有效，刷新或关闭页面后清除。',
+    session: '刷新页面仍有效，关闭标签页后通常清除。',
+    persistent: '长期保存在此浏览器，网页脚本可能读取密钥。仅在个人可信设备使用，建议使用仅授权当前图库仓库的细粒度 Token。',
+  };
+  cfgCredentialHint.textContent = hints[cfgCredentialMode.value] || hints.session;
+}
+function readConfigForm() {
+  return {
+    platform: cfgPlatform.value,
+    owner: cfgOwner.value.trim(),
+    repo: cfgRepo.value.trim(),
+    branch: cfgBranch.value.trim() || 'main',
+    token: cfgToken.value.trim(),
+    credentialMode: cfgCredentialMode.value,
+  };
+}
+function invalidateDifferentScopeToken() {
+  if (credentialScope(readConfigForm()) !== credentialScope(config) && cfgToken.value === config.token) {
+    cfgToken.value = '';
+    cfgCredentialMode.value = DEFAULT_CREDENTIAL_MODE;
+    updateCredentialHint();
+  }
+}
+cfgCredentialMode.addEventListener('change', updateCredentialHint);
+cfgPlatform.addEventListener('change', invalidateDifferentScopeToken);
 settingsBtn.onclick = () => {
   settingsPanel.classList.toggle('show');
   if (settingsPanel.classList.contains('show')) fillConfigUI();
@@ -2080,23 +2115,58 @@ cfgDefaultGallery.onchange = () => {
   cfgOwner.value = selected.dataset.owner;
   cfgRepo.value = selected.dataset.repo;
   cfgBranch.value = selected.dataset.branch;
+  invalidateDifferentScopeToken();
 };
 
 const markDefaultGalleryCustom = () => {
   cfgDefaultGallery.value = 'custom';
+  invalidateDifferentScopeToken();
 };
 cfgOwner.addEventListener('input', markDefaultGalleryCustom);
 cfgRepo.addEventListener('input', markDefaultGalleryCustom);
 cfgBranch.addEventListener('input', markDefaultGalleryCustom);
 
+function resetCloudConnection() {
+  if (cloudMoveDialog && !cloudMoveBusy) closeCloudMoveDialog();
+  state.syncAbortController?.abort();
+  state.syncGeneration++;
+  state.syncPromise = null;
+  state.syncAbortController = null;
+  state.syncConfigKey = '';
+  syncBtn.classList.remove('spinning');
+  cloudMoveReset();
+  state.shaCache = {};
+  clearImageCache();
+  state.categories = [];
+  state.currentCat = '';
+  state.currentPage = 1;
+  state.galleryIndex = null;
+  state.pendingDeletedPaths.clear();
+  state.treeFetched = false;
+  gridEl.replaceChildren();
+  renderTabs();
+  renderOptions();
+  updateStatus(false);
+  showMainUI(false);
+  if (hasReadConfig()) void syncFromRemote();
+}
+function settingsMutationAllowed() {
+  if (cloudMoveBusy || cloudCategoryDeleteBusy || upBtn.disabled) {
+    toast('请先等待当前图片操作完成', false);
+    return false;
+  }
+  return true;
+}
+clearCredentialBtn.onclick = () => {
+  if (!settingsMutationAllowed()) return;
+  const ok = saveConfig({ ...config, token: '', credentialMode: DEFAULT_CREDENTIAL_MODE });
+  fillConfigUI();
+  resetCloudConnection();
+  toast(ok ? '已清除此浏览器中的密钥，当前页面已退出写入模式' : '已退出写入模式，但浏览器存储清除失败，请手动清除此网站的数据', ok);
+};
 saveCfgBtn.onclick = () => {
-  const cfg = {
-    platform: cfgPlatform.value,
-    owner: cfgOwner.value.trim(),
-    repo: cfgRepo.value.trim(),
-    branch: cfgBranch.value.trim() || 'main',
-    token: cfgToken.value.trim(),
-  };
+  if (!settingsMutationAllowed()) return;
+  const cfg = readConfigForm();
   if (!hasReadConfig(cfg)) {
     if (!cfg.owner || !cfg.repo) {
       toast('请填写仓库所有者和名称', false); return;
@@ -2106,31 +2176,17 @@ saveCfgBtn.onclick = () => {
   if (cfg.platform !== 'github' && !cfg.token) {
     toast('请填写完整配置', false); return;
   }
-  if (cloudMoveDialog && !cloudMoveBusy) closeCloudMoveDialog();
-  cloudMoveReset();
-  saveConfig(cfg);
-  showMainUI(state.connected);
-  toast(cfg.token ? '配置已保存' : '配置已保存：只读模式');
+  const ok = saveConfig(cfg);
+  fillConfigUI();
+  const modeText = { memory: '仅本页有效', session: '本次会话有效', persistent: '已记住密钥' };
+  toast(ok ? (cfg.token ? '配置已保存：' + modeText[config.credentialMode] : '配置已保存：只读模式')
+    : '浏览器存储操作失败，密钥仅在本页有效；如需清除旧密钥，请手动清除此网站的数据', ok);
   settingsPanel.classList.remove('show');
-  // Reset state and reconnect
-  state.shaCache = {};
-  clearImageCache();
-  state.categories = [];
-  state.currentCat = '';
-  state.galleryIndex = null;
-  state.pendingDeletedPaths.clear();
-  state.treeFetched = false;
-  syncFromRemote();
+  resetCloudConnection();
 };
 
 testCfgBtn.onclick = async () => {
-  const cfg = {
-    platform: cfgPlatform.value,
-    owner: cfgOwner.value.trim(),
-    repo: cfgRepo.value.trim(),
-    branch: cfgBranch.value.trim() || 'main',
-    token: cfgToken.value.trim(),
-  };
+  const cfg = readConfigForm();
   if (!hasReadConfig(cfg)) {
     toast(cfg.owner && cfg.repo ? 'Gitee 读取需要填写 Token' : '请填写仓库所有者和名称', false); return;
   }
@@ -2140,7 +2196,7 @@ testCfgBtn.onclick = async () => {
     const tree = await getTree(cfg);
     const imgCount = tree.filter(e => e.path.startsWith('gallery/') && IMAGE_SUFFIXES.has(e.path.substring(e.path.lastIndexOf('.')))).length;
     toast(cfg.token
-      ? `认证读写连接成功！仓库中有 ${tree.length} 个文件，其中 ${imgCount} 张图库图片`
+      ? `认证读取成功（写权限需实际操作验证）！仓库中有 ${tree.length} 个文件，其中 ${imgCount} 张图库图片`
       : `匿名公开读取成功（只读模式）！仓库中有 ${tree.length} 个文件，其中 ${imgCount} 张图库图片`);
   } catch (e) {
     toast('连接失败: ' + e.message, false);
@@ -2186,18 +2242,21 @@ function applyTheme(theme) {
   themeBtn.textContent = theme === 'dark' ? '☀️' : '🌙';
 }
 function getEffectiveTheme() {
-  const saved = localStorage.getItem('gallery-theme');
+  let saved = null;
+  try { saved = localStorage.getItem('gallery-theme'); } catch { /* storage may be blocked */ }
   if (saved) return saved;
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 applyTheme(getEffectiveTheme());
 themeBtn.onclick = () => {
   const next = getEffectiveTheme() === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('gallery-theme', next);
+  try { localStorage.setItem('gallery-theme', next); } catch { /* current page still works */ }
   applyTheme(next);
 };
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-  if (!localStorage.getItem('gallery-theme')) applyTheme(getEffectiveTheme());
+  let saved = null;
+  try { saved = localStorage.getItem('gallery-theme'); } catch { /* storage may be blocked */ }
+  if (!saved) applyTheme(getEffectiveTheme());
 });
 
 // ──────────────────────────────────────────────
