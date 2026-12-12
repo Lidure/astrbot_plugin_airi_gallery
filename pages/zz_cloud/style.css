@@ -521,7 +521,8 @@ select { cursor: pointer; appearance: auto; }
 
 /* CSP-safe utility classes: all visual state stays in external CSS. */
 .is-hidden { display: none !important; }
-.settings-actions { margin-top: 14px; display: flex; gap: 8px; }
+.settings-actions { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+#cfg-credential-hint { margin-top: 6px; line-height: 1.6; }
 .flex-field { flex: 1; }
 .upload-actions { margin-top: 14px; }
 .welcome-title { margin-bottom: 8px; }
