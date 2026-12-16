@@ -30,6 +30,10 @@ def _load_main(monkeypatch, tmp_path):
             return lambda fn: fn
 
         @staticmethod
+        def on_decorating_result(*_args, **_kwargs):
+            return lambda fn: fn
+
+        @staticmethod
         def event_message_type(*_args, **_kwargs):
             return lambda fn: fn
 
@@ -55,6 +59,8 @@ def _load_main(monkeypatch, tmp_path):
     astrbot_api_components = types.ModuleType("astrbot.api.message_components")
     astrbot_api_components.Image = type("Image", (), {})
     astrbot_api_components.Reply = type("Reply", (), {})
+    astrbot_api_components.At = type("At", (), {})
+    astrbot_api_components.Plain = type("Plain", (), {})
     astrbot_api_star = types.ModuleType("astrbot.api.star")
     astrbot_api_star.Context = type("Context", (), {})
     astrbot_api_star.Star = DummyStar

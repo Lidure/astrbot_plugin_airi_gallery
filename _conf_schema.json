@@ -37,6 +37,42 @@
     "hint": "同一会话内同一用户随机看单张、多张、随机图片或抽表情时，优先避开最近 5 分钟成功发送过的文件；图片不足时补充最早看过的图片。指定编号、范围和最近上传不受影响。仅使用有上限的内存记录。",
     "default": true
   },
+  "at_natural_view_enabled": {
+      "type": "bool",
+      "description": "@Bot 自然语言看图（免 LLM）",
+      "hint": "仅真实前置 @Bot 且完整匹配当前分类或昵称时直接处理；不影响管理命令。独立于无前缀看图模式。",
+      "default": true
+  },
+  "at_natural_view_count": {
+      "type": "int",
+      "description": "自然语言默认多图数量",
+      "hint": "几张、来点等模糊数量的默认值，仍受最大看图数量限制。",
+      "default": 3
+  },
+  "llm_command_hint_enabled": {
+      "type": "bool",
+      "description": "LLM 画廊快捷命令推荐",
+      "hint": "成功发送图片或浏览画廊后，在非流式 LLM 回复中追加提示，不额外调用模型。",
+      "default": true
+  },
+  "llm_command_hint_minutes": {
+      "type": "int",
+      "description": "快捷命令推荐冷却（分钟）",
+      "hint": "按会话和用户分别计算，0 为不设冷却。",
+      "default": 30
+  },
+  "llm_command_hint_probability": {
+      "type": "int",
+      "description": "快捷命令推荐概率（%）",
+      "hint": "0~100。",
+      "default": 100
+  },
+  "llm_command_hint_text": {
+      "type": "string",
+      "description": "快捷命令推荐文案",
+      "hint": "{command} 会替换为实际可用的命令。",
+      "default": "💡 下次直接发送「{command}」更方便哦～"
+  },
   "llm_tool_enabled": {
     "type": "bool",
     "description": "启用 LLM 表情包工具",
