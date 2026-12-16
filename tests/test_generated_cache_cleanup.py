@@ -30,6 +30,7 @@ def _load_main(monkeypatch):
         command = staticmethod(_identity_decorator)
         regex = staticmethod(_identity_decorator)
         event_message_type = staticmethod(_identity_decorator)
+        on_decorating_result = staticmethod(_identity_decorator)
 
     class StarStub:
         def __init__(self, context):
@@ -49,6 +50,8 @@ def _load_main(monkeypatch):
     event.filter = FilterStub
     message_components.Image = object
     message_components.Reply = object
+    message_components.At = type("At", (), {})
+    message_components.Plain = type("Plain", (), {})
     star.Context = object
     star.Star = StarStub
     astrbot_path.get_astrbot_plugin_data_path = lambda: "plugin-data"

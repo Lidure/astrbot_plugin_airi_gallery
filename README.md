@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.20-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.22-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -139,6 +139,10 @@
 也可以通过插件内置的 **Web UI 管理页面** 可视化管理昵称（详见下方 [Web UI 管理页面](#-web-ui-管理页面) 章节）。
 
 ### 5. LLM 表情包工具
+
+真实 @Bot 后，可直接发送「来几张爱莉」「发5张爱莉」「爱莉来三张」「查看画廊」。分类和昵称需真实存在；简单请求不调用 LLM，复杂请求仍走原有对话流程。该功能可独立关闭，默认多图数量为 3 张。
+
+LLM 成功调用画廊后，非流式回复会自动附加相应快捷命令建议（默认同一会话内同一用户 30 分钟最多一次），支持配置概率、冷却时间和文案。
 
 开启 `llm_tool_enabled` 后，LLM 可以在对话中自动调用 `gallery_send` 工具来发送表情包/图片。
 
@@ -429,6 +433,14 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.22
+
+- @Bot 自然语言看图直接匹配实际分类或昵称，免 LLM；LLM 画廊操作成功后可推荐快捷命令。
+
+### v2.12.21
+
+- 统一 Airi 公共图片字体。
+
 ### v2.12.20
 
 - **WebUI 图片增量更新**：删除、单张移动及批量移动后保留未变化的图片节点和 Blob URL，仅刷新列表元数据及新补入的图片；保持当前页，必要时退回最后一页，失败保留原图。

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
-from astrbot.api.message_components import Image, Reply
+from astrbot.api.message_components import Image, Reply, At, Plain
 from astrbot.api.star import Context, Star
 from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 from astrbot.core.agent.tool import FunctionTool
@@ -32,6 +32,11 @@ try:
     from .gallery_contribution_poster import render_contribution_leaderboard as _render_contribution_leaderboard
 except ImportError:
     from gallery_contribution_poster import render_contribution_leaderboard as _render_contribution_leaderboard
+
+try:
+    from .gallery_at_routing import direct_at_text, parse_natural_view, CommandHintCooldown, command_for
+except ImportError:
+    from gallery_at_routing import direct_at_text, parse_natural_view, CommandHintCooldown, command_for
 
 try:
     from .gallery_llm import GalleryLLMService, event_session_key, request_allows_random
@@ -306,7 +311,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.20"
+CURRENT_PLUGIN_VERSION = "v2.12.22"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -403,7 +408,13 @@ class GalleryCatalogTool(FunctionTool):
             page = int(kwargs.get("page", 1))
         except (TypeError, ValueError):
             page = 1
-        return self._plugin.gallery_llm_service.catalog(keyword, page)
+        result = self._plugin.gallery_llm_service.catalog(keyword, page)
+        if hasattr(self._plugin, "_queue_llm_command_hint") and "没有匹配的分类或别名" not in result:
+            # Catalog lookups used internally by gallery_send should not override
+            # a more useful send recommendation.
+            event = context.context.event
+            self._plugin._queue_llm_command_hint(event, "/查看画廊")
+        return result
 
 
 class GalleryTool(FunctionTool):
@@ -487,6 +498,12 @@ class GalleryTool(FunctionTool):
             sent += 1
         if sent != len(picks):
             return f"画廊图片发送中断，已成功发送 {sent}/{len(picks)} 张。"
+        if sent and hasattr(plugin, "_queue_llm_command_hint"):
+            command = plugin._llm_shortcut_for(category, sent)
+            # A successful send is more specific than a preceding catalog query.
+            if event.get_extra("airi_gallery_command_hint") == "/查看画廊":
+                event.set_extra("airi_gallery_command_hint", None)
+            plugin._queue_llm_command_hint(event, command)
         if category:
             return f"已从 {category} 分类发送 {sent} 张图片。"
         return f"已从画廊随机发送 {sent} 张图片。"
@@ -552,6 +569,7 @@ class Main(Star):
         self.llm_tool_enabled = coerce_strict_bool(
             self.config.get("llm_tool_enabled", False)
         )
+        self._llm_command_hint_tracker = CommandHintCooldown()
         self.category_aliases = self._parse_aliases(self.config.get("category_aliases") or [])
 
         self.gallery_llm_service = GalleryLLMService(
@@ -756,6 +774,88 @@ class Main(Star):
             if original.startswith(("/", "#", "＃")):
                 return original
         return processed
+
+    @filter.event_message_type(filter.EventMessageType.ALL, priority=2)
+    async def handle_at_gallery_request(self, event: AstrMessageEvent):
+        if not coerce_strict_bool(self.config.get("at_natural_view_enabled", True)):
+            return
+        text = direct_at_text(event, At, Plain)
+        if not text:
+            return
+        # Existing explicit slash and hash commands retain their own routing.
+        if text.startswith(("/", "／", "#", "＃")):
+            return
+        # Respect registered commands belonging to other plugins.
+        for handler in event.get_extra("activated_handlers") or []:
+            if any(type(f).__name__ in {"CommandFilter", "CommandGroupFilter"}
+                   for f in getattr(handler, "event_filters", ())):
+                if "astrbot_plugin_airi_gallery" not in str(getattr(handler, "handler_module_path", "")):
+                    return
+        default = coerce_bounded_int(self.config.get("at_natural_view_count", 3),
+                                     default=min(3, self.view_multiple_max), minimum=1, maximum=self.view_multiple_max)
+        action = parse_natural_view(text, self._list_category_names(), self.category_aliases, default)
+        if not action:
+            return
+        kind, payload = action
+        # Only the read-only actions listed here can be reached.
+        event.should_call_llm(True)
+        try:
+            if kind == "list_categories":
+                await self._handle_list_categories(event)
+            elif kind == "help":
+                await self._send_help_response(event, detailed=False)
+            elif kind == "view_category":
+                await self._handle_view_category(event, payload)
+            elif kind == "view_multiple":
+                await self._handle_view_multiple(event, *payload)
+            elif kind == "random_draw":
+                await self._handle_random_draw(event, payload)
+        finally:
+            event.stop_event()
+
+    def _llm_shortcut_for(self, category, count):
+        command = command_for(category, count, self._view_command_prefix())
+        expected = ("random_draw", count) if not category else (
+            ("view_category", category) if count == 1 else ("view_multiple", (category, count))
+        )
+        if self._parse_action(command) == expected:
+            return command
+        # Some category names collide with reserved commands or numeric IDs.
+        # Recommend the catalog instead of an incorrect shortcut.
+        for alias, target in self.category_aliases.items():
+            if target == category:
+                command = command_for(alias, count, self._view_command_prefix())
+                if self._parse_action(command) == expected:
+                    return command
+        return "/查看画廊"
+
+    def _queue_llm_command_hint(self, event, command):
+        if not coerce_strict_bool(self.config.get("llm_command_hint_enabled", True)):
+            return
+        if command and not event.get_extra("airi_gallery_hint_done") and not event.get_extra("airi_gallery_command_hint"):
+            event.set_extra("airi_gallery_command_hint", command)
+
+    @filter.on_decorating_result()
+    async def decorate_gallery_command_hint(self, event: AstrMessageEvent):
+        command = event.get_extra("airi_gallery_command_hint")
+        result = event.get_result()
+        if not command or not result or not result.chain or not result.is_llm_result():
+            return
+        # Streaming results cannot safely append text after it has been delivered.
+        if "STREAMING" in result.result_content_type.name:
+            return
+        event.set_extra("airi_gallery_command_hint", None)
+        event.set_extra("airi_gallery_hint_done", True)
+        seconds = coerce_bounded_int(self.config.get("llm_command_hint_minutes", 30),
+                                     default=30, minimum=0, maximum=1440) * 60
+        chance = coerce_bounded_int(self.config.get("llm_command_hint_probability", 100),
+                                    default=100, minimum=0, maximum=100)
+        if not self._llm_command_hint_tracker.claim(self._view_hint_scope(event), seconds, chance):
+            return
+        template = str(self.config.get("llm_command_hint_text") or "💡 下次直接发送「{command}」更方便哦～")
+        if "{command}" not in template:
+            template += " {command}"
+        result.chain.append(Plain("\n" + template.replace("{command}", command)))
 
     @filter.event_message_type(filter.EventMessageType.ALL, priority=1)
     async def handle_gallery_message(self, event: AstrMessageEvent):
