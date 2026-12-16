@@ -206,6 +206,7 @@ try:
         render_help_poster as _render_help_poster,
         draw_cute_background as _draw_cute_background,
         load_collage_font as _load_collage_font,
+        resolve_gallery_font_path,
         paste_corner_overlay as _paste_corner_overlay_impl,
         text_size as _text_size,
         wrap_text as _wrap_text,
@@ -218,6 +219,7 @@ except ImportError:
         render_help_poster as _render_help_poster,
         draw_cute_background as _draw_cute_background,
         load_collage_font as _load_collage_font,
+        resolve_gallery_font_path,
         paste_corner_overlay as _paste_corner_overlay_impl,
         text_size as _text_size,
         wrap_text as _wrap_text,
@@ -513,7 +515,7 @@ class Main(Star):
         )
         self._contribution_profiles = QQContributionProfileCache()
         self.view_command_mode = self._resolve_view_command_mode()
-        self.collage_font_path = str(self.config.get("collage_font_path", "")).strip() or None
+        self.collage_font_path = resolve_gallery_font_path(self.plugin_data_dir, str(self.config.get("collage_font_path", "") or "").strip() or None)
         self.view_multiple_mode = self._resolve_view_multiple_mode()
         self.view_multiple_max = coerce_bounded_int(
             self.config.get("view_multiple_max", 10),
@@ -4130,6 +4132,7 @@ class Main(Star):
                     candidate_detail=candidate_detail,
                     pending_title="待上传图片",
                     pending_detail=pending_detail,
+                    font_path=self.collage_font_path,
                 )
                 await event.send(event.image_result(str(output_path)))
             except Exception as exc:
@@ -4175,6 +4178,7 @@ class Main(Star):
                         candidate_detail=self._upload_match_label(match),
                         pending_title="待上传图片",
                         pending_detail=f"提取顺序第 {position} 张",
+                        font_path=self.collage_font_path,
                     )
                     content.append(Image.fromFileSystem(str(output_path)))
                 except Exception as exc:

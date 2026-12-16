@@ -9,11 +9,11 @@ from typing import Mapping
 try:
     from .gallery_contributions import ContributionLeaderboard, contribution_display_label
     from .gallery_contribution_profiles import ContributionProfile
-    from .gallery_rendering import interpolate_color, load_collage_font
+    from .gallery_rendering import interpolate_color, load_collage_font, supported_rounded_path
 except ImportError:
     from gallery_contributions import ContributionLeaderboard, contribution_display_label
     from gallery_contribution_profiles import ContributionProfile
-    from gallery_rendering import interpolate_color, load_collage_font
+    from gallery_rendering import interpolate_color, load_collage_font, supported_rounded_path
 
 
 FRAME_ATLAS_PATH = Path(__file__).resolve().parent / "assets" / "contribution_frames.webp"
@@ -77,11 +77,12 @@ def render_contribution_leaderboard(
         canvas.paste(tile, (cx-size//2, cy-size//2), tile)
         return True
 
-    def font(size, style="regular"):
-        key = size, style
+    def font(size, style="regular", value=""):
+        effective_path = supported_rounded_path(font_path, value)
+        key = size, style, effective_path
         if key not in fonts:
             loaded = None
-            if style != "regular" and not font_path and not os.environ.get("AIRI_GALLERY_FONT_PATH"):
+            if style != "regular" and not effective_path and not os.environ.get("AIRI_GALLERY_FONT_PATH"):
                 file = "NotoSerifCJK-Bold.ttc" if style == "serif" else "NotoSansCJK-Bold.ttc"
                 for root in ("/usr/share/fonts/opentype/noto", "/usr/share/fonts/truetype/noto"):
                     try:
@@ -89,18 +90,18 @@ def render_contribution_leaderboard(
                         break
                     except OSError:
                         pass
-            fonts[key] = loaded or load_collage_font(size, font_path) or ImageFont.load_default()
+            fonts[key] = loaded or load_collage_font(size, effective_path, text=value) or ImageFont.load_default()
         return fonts[key]
 
     def text(value, x, y, size, color=ink, *, align="left", max_width=None, style="regular"):
         value = str(value)
         size = int(size)
         minimum = max(14, int(size*.63))
-        chosen = font(size, style)
+        chosen = font(size, style, value)
         if max_width is not None:
             while size > minimum and draw.textlength(value, font=chosen) > max_width:
                 size = max(size-2, minimum)
-                chosen = font(size, style)
+                chosen = font(size, style, value)
             if draw.textlength(value, font=chosen) > max_width:
                 while len(value) > 1 and draw.textlength(value+"…", font=chosen) > max_width:
                     value = value[:-1]

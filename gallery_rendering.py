@@ -19,7 +19,36 @@ _YELLOW_SOFT = (249, 239, 216)
 _PILL_FILLS = (_ACCENT_SOFT, _BLUE_SOFT, _GREEN_SOFT, _YELLOW_SOFT)
 
 
-def load_collage_font(size: int, font_path: str | None = None):
+def resolve_gallery_font_path(data_dir: Path, configured: str | None = None) -> str | None:
+    """Explicit per-plugin overrides win; otherwise use the shared Airi face."""
+    override = configured or os.environ.get("AIRI_GALLERY_FONT_PATH", "").strip()
+    if override:
+        return override
+    shared = Path(data_dir).parent / "airi_shared" / "fonts" / "KNMaiyuan-Regular.ttf"
+    return str(shared) if shared.is_file() else None
+
+
+def supported_rounded_path(path, text=None):
+    if not path or Path(path).name != "KNMaiyuan-Regular.ttf":
+        return path
+    try:
+        from PIL import ImageFont
+        font = ImageFont.truetype(str(path), size=24)
+        if text is not None:
+            missing = font.getmask("\U0010ffff")
+            signature = (missing.size, bytes(missing))
+            for char in set(text):
+                if char.isspace():
+                    continue
+                mask = font.getmask(char)
+                if not mask.getbbox() or (mask.size, bytes(mask)) == signature:
+                    return None
+        return path
+    except (OSError, ValueError):
+        return None
+
+
+def load_collage_font(size: int, font_path: str | None = None, *, text: str | None = None):
     """加载更清晰的拼图编号字体，优先使用系统中文字体。"""
     try:
         from PIL import ImageFont
@@ -55,7 +84,10 @@ def load_collage_font(size: int, font_path: str | None = None):
 
     for candidate in candidate_fonts:
         try:
-            return ImageFont.truetype(candidate, size=size)
+            rounded = Path(candidate).name == "KNMaiyuan-Regular.ttf"
+            if rounded and not supported_rounded_path(candidate, text):
+                continue
+            return ImageFont.truetype(candidate, size=round(size * 1.10) if rounded else size)
         except Exception:
             continue
 
@@ -145,12 +177,12 @@ def fit_text_to_width(
     max_width = max(1, int(max_width))
     text = str(text)
     for size in range(preferred_size, min_size - 1, -1):
-        font = load_collage_font(size, font_path)
+        font = load_collage_font(size, font_path, text=text + "…")
         if font is None:
             continue
         if text_size(drawer, text, font)[0] <= max_width:
             return font, text
-    font = load_collage_font(min_size, font_path)
+    font = load_collage_font(min_size, font_path, text=text + "…")
     return font, _ellipsize(drawer, text, font, max_width)
 
 
@@ -290,6 +322,7 @@ def render_category_list_poster(
     if not entries:
         raise ValueError("categories must not be empty")
 
+    font_text = "Airi 画廊每个分类放一张完整缩略图想看哪一页一眼就知道个分类张图片暂无封面编号查看…0123456789" + "".join(n for n, _, _ in entries)
     width = 1440
     outer = 48
     gap_x = 18
@@ -303,10 +336,10 @@ def render_category_list_poster(
     height = header_h + rows * card_h + max(0, rows - 1) * gap_y + 48
 
     canvas, drawer = _new_poster(width, height)
-    title_font = load_collage_font(48, font_path) or ImageFont.load_default()
-    subtitle_font = load_collage_font(20, font_path) or ImageFont.load_default()
-    meta_font = load_collage_font(17, font_path) or ImageFont.load_default()
-    count_font = load_collage_font(22, font_path) or ImageFont.load_default()
+    title_font = load_collage_font(48, font_path, text=font_text) or ImageFont.load_default()
+    subtitle_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
+    meta_font = load_collage_font(17, font_path, text=font_text) or ImageFont.load_default()
+    count_font = load_collage_font(22, font_path, text=font_text) or ImageFont.load_default()
 
     drawer.text((outer, 42), "Airi 画廊", fill=_INK, font=title_font)
     drawer.text(
@@ -405,6 +438,7 @@ def render_aliases_poster(
     if not groups:
         raise ValueError("grouped_aliases must not be empty")
 
+    font_text = "分类昵称这些昵称都可以直接触发对应分类找图时不用记完整名称个昵称…0123456789" + "".join(c + "".join(a) for c, a in groups)
     width = 1080
     outer = 48
     gap_x = 18
@@ -415,9 +449,9 @@ def render_aliases_poster(
 
     measure_canvas = PILImage.new("RGB", (width, 400), "white")
     measure = ImageDraw.Draw(measure_canvas)
-    category_font = load_collage_font(25, font_path) or ImageFont.load_default()
-    alias_font = load_collage_font(18, font_path) or ImageFont.load_default()
-    meta_font = load_collage_font(16, font_path) or ImageFont.load_default()
+    category_font = load_collage_font(25, font_path, text=font_text) or ImageFont.load_default()
+    alias_font = load_collage_font(18, font_path, text=font_text) or ImageFont.load_default()
+    meta_font = load_collage_font(16, font_path, text=font_text) or ImageFont.load_default()
 
     card_heights: list[int] = []
     pill_layouts: list[list[tuple[int, int, int, int, str]]] = []
@@ -446,8 +480,8 @@ def render_aliases_poster(
     height = header_h + sum(row_heights) + gap_y * max(0, rows - 1) + 48
 
     canvas, drawer = _new_poster(width, height)
-    title_font = load_collage_font(44, font_path) or ImageFont.load_default()
-    subtitle_font = load_collage_font(19, font_path) or ImageFont.load_default()
+    title_font = load_collage_font(44, font_path, text=font_text) or ImageFont.load_default()
+    subtitle_font = load_collage_font(19, font_path, text=font_text) or ImageFont.load_default()
     drawer.text((outer, 40), "分类昵称", fill=_INK, font=title_font)
     drawer.text(
         (outer, 96),
@@ -533,6 +567,7 @@ def render_help_poster(
     if not help_sections:
         raise ValueError("help_sections must not be empty")
 
+    font_text = title_text + subtitle_text + mode_text + "查看模式LLM工具已开启未开启…0123456789" + "".join(t + d + "".join(c + v for c, v in cards) for t, d, cards in help_sections)
     width = 1180
     outer = 48
     header_h = 210
@@ -544,10 +579,10 @@ def render_help_poster(
 
     measure_canvas = PILImage.new("RGB", (width, 800), "white")
     measure = ImageDraw.Draw(measure_canvas)
-    section_title_font = load_collage_font(28, font_path) or ImageFont.load_default()
-    section_desc_font = load_collage_font(17, font_path) or ImageFont.load_default()
-    command_font = load_collage_font(21, font_path) or ImageFont.load_default()
-    desc_font = load_collage_font(16, font_path) or ImageFont.load_default()
+    section_title_font = load_collage_font(28, font_path, text=font_text) or ImageFont.load_default()
+    section_desc_font = load_collage_font(17, font_path, text=font_text) or ImageFont.load_default()
+    command_font = load_collage_font(21, font_path, text=font_text) or ImageFont.load_default()
+    desc_font = load_collage_font(16, font_path, text=font_text) or ImageFont.load_default()
     command_lh = _line_height(measure, command_font) + 5
     desc_lh = _line_height(measure, desc_font) + 5
 
@@ -580,9 +615,9 @@ def render_help_poster(
     height = header_h + total_sections_h + 48
 
     canvas, drawer = _new_poster(width, height)
-    title_font = load_collage_font(50, font_path) or ImageFont.load_default()
-    subtitle_font = load_collage_font(19, font_path) or ImageFont.load_default()
-    meta_font = load_collage_font(16, font_path) or ImageFont.load_default()
+    title_font = load_collage_font(50, font_path, text=font_text) or ImageFont.load_default()
+    subtitle_font = load_collage_font(19, font_path, text=font_text) or ImageFont.load_default()
+    meta_font = load_collage_font(16, font_path, text=font_text) or ImageFont.load_default()
 
     drawer.text((outer, 38), title_text, fill=_INK, font=title_font)
     drawer.text(
@@ -694,6 +729,7 @@ def build_upload_comparison_card(
     candidate_detail: str,
     pending_title: str,
     pending_detail: str,
+    font_path: str | None = None,
 ) -> Path:
     """Render a QQ-friendly side-by-side duplicate/similarity comparison card."""
     from io import BytesIO
@@ -720,14 +756,15 @@ def build_upload_comparison_card(
     drawer = ImageDraw.Draw(canvas)
     draw_cute_background(drawer, width, height, (255, 242, 248), (242, 244, 255))
 
-    title_font = load_collage_font(32)
-    card_title_font = load_collage_font(27)
-    detail_font = load_collage_font(19)
-    placeholder_font = load_collage_font(22)
+    font_text = candidate_title + candidate_detail + pending_title + pending_detail + "上传查重对比左侧为图库候选右侧为本次待上传图片暂无预览无法加载图片…"
+    title_font = load_collage_font(32, font_path, text=font_text)
+    card_title_font = load_collage_font(27, font_path, text=font_text)
+    detail_font = load_collage_font(19, font_path, text=font_text)
+    placeholder_font = load_collage_font(22, font_path, text=font_text)
 
     drawer.text((outer, 24), "上传查重对比", fill=(51, 57, 82), font=title_font)
     drawer.text(
-        (outer + 210, 33),
+        (outer + text_size(drawer, "上传查重对比", title_font)[0] + 24, 33),
         "左侧为图库候选，右侧为本次待上传图片",
         fill=(103, 109, 137),
         font=detail_font,
