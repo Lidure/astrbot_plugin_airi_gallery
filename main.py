@@ -70,7 +70,7 @@ try:
         resolve_view_all_collage_compress,
         resolve_view_all_collage_scale,
         resolve_view_command_mode,
-        resolve_view_multiple_mode,
+        resolve_view_forward_threshold,
     )
 except ImportError:
     from gallery_config import (
@@ -79,7 +79,7 @@ except ImportError:
         resolve_view_all_collage_compress,
         resolve_view_all_collage_scale,
         resolve_view_command_mode,
-        resolve_view_multiple_mode,
+        resolve_view_forward_threshold,
     )
 
 
@@ -311,7 +311,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.22"
+CURRENT_PLUGIN_VERSION = "v2.12.23"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -487,15 +487,20 @@ class GalleryTool(FunctionTool):
             )
         session = event_session_key(event)
         picks = service.choose(images, count, session)
-        sent = 0
-        for path in picks:
-            try:
-                await event.send(event.image_result(str(path)))
-            except Exception as exc:
-                logger.warning(f"[Gallery LLM] 图片发送失败：{type(exc).__name__}")
-                break
+        sent_paths = []
+        if len(picks) >= plugin.view_forward_threshold:
+            sent_paths = await plugin._send_as_forward(event, picks)
+        else:
+            for path in picks:
+                try:
+                    await event.send(event.image_result(str(path)))
+                except Exception as exc:
+                    logger.warning(f"[Gallery LLM] 图片发送失败：{type(exc).__name__}")
+                    break
+                sent_paths.append(path)
+        for path in sent_paths:
             service.remember(path, session)
-            sent += 1
+        sent = len(sent_paths)
         if sent != len(picks):
             return f"画廊图片发送中断，已成功发送 {sent}/{len(picks)} 张。"
         if sent and hasattr(plugin, "_queue_llm_command_hint"):
@@ -533,7 +538,7 @@ class Main(Star):
         self._contribution_profiles = QQContributionProfileCache()
         self.view_command_mode = self._resolve_view_command_mode()
         self.collage_font_path = resolve_gallery_font_path(self.plugin_data_dir, str(self.config.get("collage_font_path", "") or "").strip() or None)
-        self.view_multiple_mode = self._resolve_view_multiple_mode()
+        self.view_forward_threshold = resolve_view_forward_threshold(self.config)
         self.view_multiple_max = coerce_bounded_int(
             self.config.get("view_multiple_max", 10),
             default=10,
@@ -1317,7 +1322,7 @@ class Main(Star):
 
     @filter.command("看最近上传")
     async def cmd_view_recent(self, event: AstrMessageEvent):
-        """注册 `/看最近上传` 命令，少于 5 张时直接发送图片。"""
+        """注册 `/看最近上传` 命令，按实际图片数量和配置阈值决定发送方式。"""
         text = self._normalize_command_text(event, "看最近上传")
         action = self._parse_action(text)
         if action and action[0] == "view_recent":
@@ -2401,9 +2406,6 @@ class Main(Star):
     def _resolve_view_command_mode(self) -> str:
         return resolve_view_command_mode(self.config)
 
-    def _resolve_view_multiple_mode(self) -> str:
-        return resolve_view_multiple_mode(self.config)
-
     def _resolve_view_all_collage_compress(self) -> bool:
         return resolve_view_all_collage_compress(self.config)
 
@@ -3077,7 +3079,7 @@ class Main(Star):
                 "",
                 "说明：",
                 f"- 当前浏览命令模式：{'前缀 /' if self.view_command_mode == MODE_PREFIX else '无前缀'}；#纯数字快捷方式始终可用",
-                f"- 多图发送模式：{'合并转发' if self.view_multiple_mode == 'forward' else '单条消息'}",
+                f"- 多图发送模式：{'普通消息（自动合并转发已关闭）' if self.view_forward_threshold == 51 else f'{self.view_forward_threshold} 张及以上合并转发'}",
                 f"- 本地数据目录：data/plugin_data/{PLUGIN_NAME}/gallery",
                 "- 子文件夹名就是分类名，文件名会自动保持为数字序号",
                 f"- LLM 表情包工具：{'已启用' if self.llm_tool_enabled else '未启用'}",
@@ -3860,7 +3862,7 @@ class Main(Star):
             await event.send(event.plain_result(f"未找到编号范围 {start}-{end} 内的图片或表情包。"))
             return
 
-        if self.view_multiple_mode == "forward":
+        if len(paths) >= self.view_forward_threshold:
             await self._send_as_forward(event, paths)
         else:
             await self._send_as_single(event, paths)
@@ -3960,7 +3962,7 @@ class Main(Star):
             if direct_single and len(picks) == 1:
                 await event.send(event.image_result(str(picks[0])))
                 sent = picks
-            elif self.view_multiple_mode == "forward":
+            elif len(picks) >= self.view_forward_threshold:
                 sent = await self._send_as_forward(event, picks)
             else:
                 sent = await self._send_as_single(event, picks)
@@ -4047,7 +4049,7 @@ class Main(Star):
             await event.send(event.plain_result("图库中还没有任何图片。"))
             return
 
-        if len(images) >= 5 and self.view_multiple_mode == "forward":
+        if len(images) >= self.view_forward_threshold:
             await self._send_as_forward(event, images)
         else:
             for path in images:

@@ -163,7 +163,7 @@ def test_llm_tools_have_short_static_descriptions_and_live_catalog(tmp_path):
 def test_explicit_unknown_llm_category_never_sends_random(tmp_path):
     service, names, aliases = fixture(tmp_path)
     GalleryTool, _ = tools_from_main()
-    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10)
+    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10, view_forward_threshold=4)
     e = FakeEvent("发张不存在角色的图片")
     result = asyncio.run(GalleryTool(plugin).call(call_context(e), category="不存在角色"))
     assert "未发送" in result and "gallery_catalog" in result
@@ -174,7 +174,7 @@ def test_unspecified_unknown_message_does_not_trigger_random(tmp_path):
     service, names, aliases = fixture(tmp_path)
     GalleryTool, _ = tools_from_main()
     e = FakeEvent("来点不存在角色的")
-    result = asyncio.run(GalleryTool(SimpleNamespace(gallery_llm_service=service, view_multiple_max=10)).call(call_context(e)))
+    result = asyncio.run(GalleryTool(SimpleNamespace(gallery_llm_service=service, view_multiple_max=10, view_forward_threshold=4)).call(call_context(e)))
     assert "未发送" in result
     assert e.sent == []
 
@@ -182,7 +182,7 @@ def test_unspecified_unknown_message_does_not_trigger_random(tmp_path):
 def test_live_alias_can_send_without_any_new_llm_prompt(tmp_path):
     service, names, aliases = fixture(tmp_path)
     GalleryTool, _ = tools_from_main()
-    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10)
+    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10, view_forward_threshold=4)
     e = FakeEvent("来点桃井爱莉的表情包")
     tool = GalleryTool(plugin)
     result = asyncio.run(tool.call(call_context(e), category="桃井爱莉", count=2))
@@ -197,7 +197,7 @@ def test_live_alias_can_send_without_any_new_llm_prompt(tmp_path):
 def test_generic_random_allowed_and_album_empty_fails_closed(tmp_path):
     service, names, aliases = fixture(tmp_path)
     GalleryTool, _ = tools_from_main()
-    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10)
+    plugin = SimpleNamespace(gallery_llm_service=service, view_multiple_max=10, view_forward_threshold=4)
     random_event = FakeEvent("随机来张表情包")
     result = asyncio.run(GalleryTool(plugin).call(call_context(random_event)))
     assert "随机发送" in result and len(random_event.sent) == 1
@@ -220,3 +220,23 @@ def test_llm_tool_registration_contract():
     assert "self.context.add_llm_tools(GalleryTool(self))" in source
     assert "self._llm_gallery_hint()" not in source
     assert "self.gallery_llm_service = GalleryLLMService(" in source
+
+
+def test_llm_uses_forward_threshold_and_records_only_successful_paths(tmp_path):
+    service, _, _ = fixture(tmp_path)
+    GalleryTool, _ = tools_from_main()
+    forwarded = []
+
+    async def send_forward(event, paths):
+        forwarded.append(paths)
+        return paths[:3]
+
+    plugin = SimpleNamespace(
+        gallery_llm_service=service, view_multiple_max=10, view_forward_threshold=4,
+        _send_as_forward=send_forward,
+    )
+    e = FakeEvent("随机来张表情包")
+    result = asyncio.run(GalleryTool(plugin).call(call_context(e), count=4))
+    assert len(forwarded) == 1 and len(forwarded[0]) == 4
+    assert "3/4" in result and e.sent == []
+    assert set(service._recent[event_session_key(e)]) == {str(path) for path in forwarded[0][:3]}

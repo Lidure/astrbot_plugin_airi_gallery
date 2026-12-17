@@ -87,24 +87,26 @@ def test_existing_empty_category_gets_distinct_message():
 
 
 @pytest.mark.parametrize(
-    ("requested", "available", "mode", "expected_forward"),
+    ("requested", "available", "threshold", "expected_forward"),
     [
-        (1, 12, "forward", False),
-        (4, 12, "forward", False),
-        (5, 12, "forward", True),
-        (10, 3, "forward", False),
-        (10, 5, "forward", True),
-        (10, 12, "single", False),
+        (1, 12, 4, False),
+        (3, 12, 4, False),
+        (4, 12, 4, True),
+        (5, 12, 4, True),
+        (10, 3, 4, False),
+        (10, 4, 4, True),
+        (5, 12, 6, False),
+        (10, 12, 51, False),
     ],
 )
-def test_recent_uses_actual_image_count_and_respects_forward_mode(
-    requested, available, mode, expected_forward
+def test_recent_uses_actual_image_count_and_respects_forward_threshold(
+    requested, available, threshold, expected_forward
 ):
     methods = compile_main_methods("_handle_view_recent")
     images = [Path(f"/gallery/{i}.png") for i in range(available)]
     forwarded = []
     plugin = SimpleNamespace(
-        view_multiple_mode=mode,
+        view_forward_threshold=threshold,
         _iter_recent_images=lambda count: images[:count],
         _send_as_forward=lambda event, paths: forwarded.append(paths),
     )
@@ -127,9 +129,35 @@ def test_recent_uses_actual_image_count_and_respects_forward_mode(
 def test_recent_empty_gallery_keeps_original_message():
     methods = compile_main_methods("_handle_view_recent")
     plugin = SimpleNamespace(
-        view_multiple_mode="forward",
+        view_forward_threshold=4,
         _iter_recent_images=lambda count: [],
     )
     event = FakeEvent()
     asyncio.run(methods["_handle_view_recent"](plugin, event, 3))
     assert event.sent == [("text", "图库中还没有任何图片。")]
+
+
+@pytest.mark.parametrize(("available", "threshold", "expected"), [
+    (3, 4, "single"), (4, 4, "forward"), (5, 6, "single"), (5, 5, "forward"),
+])
+def test_range_uses_actual_found_count(available, threshold, expected):
+    methods = compile_main_methods("_handle_view_range")
+    methods.update(VIEW_RANGE_MAX=50)
+    images = [Path(f"/gallery/{i}.png") for i in range(1, available + 1)]
+    calls = []
+
+    async def single(event, paths):
+        calls.append(("single", paths))
+        return paths
+
+    async def forward(event, paths):
+        calls.append(("forward", paths))
+        return paths
+
+    plugin = SimpleNamespace(
+        view_forward_threshold=threshold,
+        _iter_image_files=lambda: images,
+        _send_as_single=single, _send_as_forward=forward,
+    )
+    asyncio.run(methods["_handle_view_range"](plugin, FakeEvent(), 1, 5))
+    assert calls == [(expected, images)]

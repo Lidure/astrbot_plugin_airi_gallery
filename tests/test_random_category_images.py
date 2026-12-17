@@ -99,7 +99,7 @@ class FakeEvent:
         self.sent.append(result)
 
 
-def make_stub(mode="single", max_count=4, names=None, contents=None):
+def make_stub(threshold=4, max_count=4, names=None, contents=None):
     names = ["图片", "airi图片", "其他图片", "表情"] if names is None else names
     contents = {
         "图片": [Path("/gallery/图片/1.png"), Path("/gallery/图片/2.png")],
@@ -121,7 +121,7 @@ def make_stub(mode="single", max_count=4, names=None, contents=None):
         view_repeat_avoidance_enabled=False,
         _recent_random_views=RecentRandomViews(),
         view_multiple_max=max_count,
-        view_multiple_mode=mode,
+        view_forward_threshold=threshold,
         _list_category_names=lambda: names,
         _iter_category_images=lambda name: contents.get(name, []),
         _send_as_single=send_single,
@@ -143,17 +143,17 @@ def test_default_one_image_never_draws_from_other_categories():
     assert calls == []
 
 
-@pytest.mark.parametrize("mode", ["single", "forward"])
-def test_multiple_random_images_are_unique_and_use_configured_transport(mode):
+@pytest.mark.parametrize(("count", "threshold", "mode"), [(3, 4, "single"), (4, 4, "forward"), (3, 3, "forward"), (4, 5, "single")])
+def test_multiple_random_images_are_unique_and_use_configured_transport(count, threshold, mode):
     handler = method_from_main("_handle_random_category_images")
-    plugin, calls = make_stub(mode=mode)
+    plugin, calls = make_stub(threshold=threshold)
     event = FakeEvent()
-    asyncio.run(handler(plugin, event, 3))
+    asyncio.run(handler(plugin, event, count))
     assert event.sent == []
     assert len(calls) == 1
     assert calls[0][0] == mode
     paths = calls[0][1]
-    assert len(paths) == len(set(paths)) == 3
+    assert len(paths) == len(set(paths)) == count
     assert all("图片" in path.parts[-2] for path in paths)
 
 
@@ -166,6 +166,7 @@ def test_available_less_than_requested_sends_each_image_once():
     event = FakeEvent()
     asyncio.run(handler(plugin, event, 4))
     assert len(calls) == 1
+    assert calls[0][0] == "single"
     assert {str(path) for path in calls[0][1]} == {
         "/gallery/图片/1.png", "/gallery/其他图片/2.png",
     }
