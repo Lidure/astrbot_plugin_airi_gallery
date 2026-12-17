@@ -311,7 +311,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.23"
+CURRENT_PLUGIN_VERSION = "v2.12.24"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -4081,22 +4081,15 @@ class Main(Star):
             return await self._send_as_single(event, paths)
 
     async def _send_as_single(self, event: AstrMessageEvent, paths: list[Path]) -> list[Path]:
-        try:
-            result = event.make_result()
-            for path in paths:
-                result.file_image(str(path))
-            await event.send(result)
-            return paths
-        except Exception as exc:
-            logger.warning(f"一次性发送多图失败：{exc}")
-            sent: list[Path] = []
-            for path in paths:
-                try:
-                    await event.send(event.image_result(str(path)))
-                    sent.append(path)
-                except Exception as exc2:
-                    logger.warning(f"发送图片失败 {path}: {exc2}")
-            return sent
+        """Send each image in its own message, in selection order."""
+        sent: list[Path] = []
+        for path in paths:
+            try:
+                await event.send(event.image_result(str(path)))
+                sent.append(path)
+            except Exception as exc:
+                logger.warning(f"发送图片失败 {path}: {exc}")
+        return sent
 
     async def _handle_create_category(self, event: AstrMessageEvent, category: str):
         category_dir = self._category_dir(category)
