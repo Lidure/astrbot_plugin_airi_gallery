@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.23-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.24-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -113,10 +113,10 @@
 
 | 实际发送数量（默认配置） | 发送方式 |
 | :--- | :--- |
-| 1～3 张 | 普通消息 |
+| 1～3 张 | 每张图片独立依次发送 |
 | 4 张及以上 | 合并转发聊天记录（单条转发内每张图独立为一条节点） |
 
-适用于分类随机看图、看随机图片、抽表情、编号范围、最近上传及 LLM 看图；以实际选中的数量为准。范围 2～51，设置 51 可关闭自动合并转发。旧 `view_multiple_mode` 配置已由此阈值替代。合并转发失败时回退普通消息。
+适用于分类随机看图、看随机图片、抽表情、编号范围、最近上传及 LLM 看图；以实际选中的数量为准。范围 2～51，设置 51 可关闭自动合并转发。旧 `view_multiple_mode` 配置已由此阈值替代。合并转发失败时回退为逐张独立发送。
 
 ### 4. 分类昵称（别名）
 
@@ -435,6 +435,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.24
+
+- 普通多图消息改为逐张独立发送，合并转发失败时同样逐张回退。
+
 ### v2.12.23
 
 - 新增可配置的合并转发图片数量阈值，默认 4 张（含），覆盖命令与 LLM 看图。

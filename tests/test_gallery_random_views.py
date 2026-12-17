@@ -238,3 +238,13 @@ def test_config_enabled_by_default():
     schema = json.loads(Path("_conf_schema.json").read_text())
     assert schema["view_repeat_avoidance_enabled"]["type"] == "bool"
     assert schema["view_repeat_avoidance_enabled"]["default"] is True
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, 5])
+def test_single_transport_sends_one_message_per_image_in_order(count):
+    method = compile_main_methods("_send_as_single")["_send_as_single"]
+    event = Event("看mfy")
+    paths = files(count)
+    sent = asyncio.run(method(None, event, paths))
+    assert sent == paths
+    assert event.sent == [("image", str(path)) for path in paths]
