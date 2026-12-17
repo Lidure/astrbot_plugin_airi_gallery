@@ -509,6 +509,7 @@ def test_batch_comparison_message_is_bounded(tmp_path, count):
     def render(*args, **kwargs):
         rendered.append(args)
     plugin = SimpleNamespace(
+        collage_font_path=None,
         _prepare_generated_output_dir=lambda: tmp_path,
         _upload_match_label=lambda match: f"#{match.number}",
         _load_upload_match_preview_bytes_sync=lambda match: b"candidate",
@@ -551,6 +552,7 @@ def test_batch_forward_failure_does_not_resend(tmp_path):
         raise RuntimeError("forward unavailable")
     event.send = fail
     plugin = SimpleNamespace(
+        collage_font_path=None,
         _prepare_generated_output_dir=lambda: tmp_path,
         _upload_match_label=lambda match: "#1",
     )

@@ -388,6 +388,25 @@ def _check_enum_setting(
 
 
 def _check_numeric_settings(config: Mapping[str, object], report: DiagnosticReport) -> None:
+    if "view_forward_threshold" in config:
+        raw_threshold = config["view_forward_threshold"]
+        valid_threshold = False
+        if not isinstance(raw_threshold, bool) and isinstance(raw_threshold, (int, str)):
+            try:
+                valid_threshold = 2 <= int(raw_threshold) <= 51
+            except (TypeError, ValueError, OverflowError):
+                pass
+        if not valid_threshold:
+            report.add(
+                DiagnosticItem(
+                    "config.view_forward_threshold",
+                    "warning",
+                    "合并转发图片数量阈值",
+                    "view_forward_threshold 必须是 2 到 51 的整数。",
+                    "将 view_forward_threshold 设置为 2 到 51，非法值会回退为 4。",
+                )
+            )
+
     if "view_multiple_max" in config:
         raw_max = config["view_multiple_max"]
         valid_max = False

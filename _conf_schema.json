@@ -9,15 +9,11 @@
       "prefix"
     ]
   },
-  "view_multiple_mode": {
-    "type": "string",
-    "description": "看图多张时的发送模式",
-    "hint": "single: 单条消息包含多张图片（默认）；forward: 只发送一条合并转发消息，内部每张图片独立为一条转发节点，方便收藏表情。仅在支持合并转发的平台（如 OneBot）上生效，其他平台自动回退为 single。",
-    "default": "single",
-    "options": [
-      "single",
-      "forward"
-    ]
+  "view_forward_threshold": {
+    "type": "int",
+    "description": "合并转发图片数量阈值",
+    "hint": "实际发送图片/表情包数量达到该值（含）时使用聊天记录（合并转发），低于该值按普通消息发送。默认 4；范围 2~51，51 表示关闭自动合并转发。不支持合并转发的平台自动回退普通消息。替代旧的多图发送模式。",
+    "default": 4
   },
   "view_multiple_max": {
     "type": "int",

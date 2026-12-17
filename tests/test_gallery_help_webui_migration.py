@@ -36,7 +36,7 @@ def _example_plugin(tmp_path=None):
     return SimpleNamespace(
         _view_command_prefix=lambda: "",
         view_command_mode="no_prefix",
-        view_multiple_mode="single",
+        view_forward_threshold=4,
         view_multiple_max=10,
         category_aliases={},
         llm_tool_enabled=False,

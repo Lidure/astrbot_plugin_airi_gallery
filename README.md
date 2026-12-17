@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.22-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.23-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -93,7 +93,7 @@
 | :--- | :--- |
 | `看看<分类>` / `看<分类>` / `查看<分类>` | 从对应分类里随机返回一张图片或表情包；分类不存在时提示使用 `/查看画廊` 查看所有分类，或用 `/创建 <分类>` 创建分类 |
 | `看看<分类> N` / `查看<分类> N张` / `看<分类>N` / `看<分类>N张` | 随机返回 `N` 张；分类与数量之间的空格可省略。完整分类名或昵称优先，存在歧义时用空格明确数量；数量上限沿用配置 |
-| `看随机图片` / `看随机图片 N` | 只从**分类名包含「图片」**的分类中随机取图，默认 1 张；`N` 受 `view_multiple_max` 限制（默认 10，最高可配置 50）。多张不重复，支持 `single` / `forward` 发送模式 |
+| `看随机图片` / `看随机图片 N` | 只从**分类名包含「图片」**的分类中随机取图，默认 1 张；`N` 受 `view_multiple_max` 限制（默认 10，最高可配置 50）。多张不重复，达到配置阈值时自动合并转发 |
 | `/抽表情` / `/抽表情 N` | 从全图库随机抽取图片或表情包，默认 1 张，`N` 最大为 `10` |
 | `看全部<分类>` / `看所有<分类>` / `查看全部<分类>` / `查看所有<分类>` | 输出该分类下全部图片的总览图并标注序号；也支持 `看看全部<分类>`、`看看所有<分类>` |
 | `看看123` / `查看123` / `#123` | 返回编号为 `123` 的图片或表情包；全角井号 `＃` 同样支持 |
@@ -105,16 +105,18 @@
 
 > **随机看图防重复（默认开启）**：同一用户、同一会话内的单张/多张随机看图、看随机图片与抽表情共享最近 5 分钟的成功发送记录，优先抽取未看过的文件；不足时优先补充最早看过的文件，每次回复内仍不重复。仅使用有上限的内存记录，重启后清空；指定编号、范围、总览和最近上传不受影响。
 
-> `看最近` / `/看最近上传 N` / `查看最近上传 N张`：实际找到 1–4 张图片时会直接逐张发送；达到 5 张后才按多图发送模式决定是否使用合并转发。若配置为 `single`，仍然逐张发送。
+> `看最近` / `/看最近上传 N` / `查看最近上传 N张` 也按实际发送图片数量决定是否合并转发。
 
 ### 3. 多图发送模式
 
-使用 `看看<分类> N` 时，可选择不同的发送方式：
+在插件配置中设置 `view_forward_threshold`（合并转发图片数量阈值），默认 **4**。
 
-| 模式 | 说明 |
+| 实际发送数量（默认配置） | 发送方式 |
 | :--- | :--- |
-| `single`（默认） | 将 N 张图片打包在一条消息中发送 |
-| `forward` | 只发送一条合并转发消息，内部每张图独立为一条转发节点，方便收藏表情（仅 OneBot 等支持合并转发的平台生效） |
+| 1～3 张 | 普通消息 |
+| 4 张及以上 | 合并转发聊天记录（单条转发内每张图独立为一条节点） |
+
+适用于分类随机看图、看随机图片、抽表情、编号范围、最近上传及 LLM 看图；以实际选中的数量为准。范围 2～51，设置 51 可关闭自动合并转发。旧 `view_multiple_mode` 配置已由此阈值替代。合并转发失败时回退普通消息。
 
 ### 4. 分类昵称（别名）
 
@@ -327,7 +329,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | 配置项 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `view_command_mode` | string | `no_prefix` | 浏览命令触发模式：`no_prefix`（看看xxx）或 `prefix`（/看看xxx） |
-| `view_multiple_mode` | string | `single` | 多图发送模式：`single`（单条消息）或 `forward`（合并转发） |
+| `view_forward_threshold` | int | `4` | 实际发送数量达到阈值（含）自动合并转发；2～51，51 关闭 |
 | `view_multiple_max` | int | `10` | 看看多张的最大数量（范围 1~50），LLM 工具也受此限制 |
 | `view_hint_enabled` | bool | `true` | 智能看图提示；同一会话内同一用户 30 秒内连续 3 次看同一分类的单张图时提醒多图用法，30 分钟冷却 |
 | `view_repeat_avoidance_enabled` | bool | `true` | 同用户同会话的随机看图共享 5 分钟短期防重复；图库不足时优先补充最早看过的文件 |
@@ -433,6 +435,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.23
+
+- 新增可配置的合并转发图片数量阈值，默认 4 张（含），覆盖命令与 LLM 看图。
+
 ### v2.12.22
 
 - @Bot 自然语言看图直接匹配实际分类或昵称，免 LLM；LLM 画廊操作成功后可推荐快捷命令。

@@ -82,3 +82,15 @@ def test_resolve_cloud_gallery_url_preserves_existing_normalization(raw, expecte
     from gallery_config import resolve_cloud_gallery_url
 
     assert resolve_cloud_gallery_url(config) == expected
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    (None, 4), (2, 2), (4, 4), ("6", 6), (51, 51),
+    (0, 4), (1, 4), (52, 4), (True, 4), (4.5, 4), ("bad", 4),
+])
+def test_forward_threshold_validation(raw, expected):
+    from gallery_config import resolve_view_forward_threshold
+
+    config = {} if raw is None else {"view_forward_threshold": raw}
+    assert resolve_view_forward_threshold(config) == expected
+    assert resolve_view_forward_threshold({**config, "view_multiple_mode": "forward"}) == expected

@@ -183,7 +183,7 @@ def test_concurrent_batch_handler_reserves_before_await():
 @pytest.mark.parametrize("mode", ["single", "forward"])
 def test_real_transport_partial_failure_records_only_success(monkeypatch, mode):
     plugin = make_plugin(available=2)
-    plugin.view_multiple_mode = mode
+    plugin.view_forward_threshold = 2 if mode == "forward" else 51
     methods = compile_main_methods("_send_as_single", "_send_as_forward")
     methods["Image"] = SimpleNamespace(fromFileSystem=lambda path: path)
     monkeypatch.setitem(sys.modules, "astrbot.api.message_components", SimpleNamespace(

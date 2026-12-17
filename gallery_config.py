@@ -22,6 +22,18 @@ def resolve_view_multiple_mode(config: Mapping[str, object]) -> str:
     return "single"
 
 
+def resolve_view_forward_threshold(config: Mapping[str, object]) -> int:
+    """Minimum actual image count for forward; 51 disables it for browse limits."""
+    raw = config.get("view_forward_threshold", 4)
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        return 4
+    try:
+        threshold = int(raw)
+    except (ValueError, OverflowError):
+        return 4
+    return threshold if 2 <= threshold <= 51 else 4
+
+
 def resolve_view_all_collage_compress(config: Mapping[str, object]) -> bool:
     return bool(config.get("view_all_collage_compress", False))
 

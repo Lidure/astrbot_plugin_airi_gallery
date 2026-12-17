@@ -109,7 +109,7 @@ def make_plugin(mode="no_prefix", *, enabled=True, maximum=10, available=9):
     plugin._iter_image_files = lambda: [Path(f"/gallery/mfy/{i}.png") for i in range(available)]
     plugin.view_hint_enabled = enabled
     plugin.view_multiple_max = maximum
-    plugin.view_multiple_mode = "single"
+    plugin.view_forward_threshold = 51
     plugin._iter_category_images = lambda cat: [Path(f"/gallery/{cat}/{i}.png") for i in range(available)]
 
     async def send_many(event, images):
