@@ -35,6 +35,7 @@ method_names = {
     "_parse_action",
     "handle_gallery_message",
     "cmd_look",
+    "cmd_create",
     "cmd_random_category_images",
     "cmd_view_all",
 }
@@ -68,6 +69,13 @@ class Event:
         self.message_str = processed
         self.role = role
         self.stopped = False
+        self.sent = []
+
+    def plain_result(self, text):
+        return text
+
+    async def send(self, result):
+        self.sent.append(result)
 
     def stop_event(self):
         self.stopped = True
@@ -97,6 +105,8 @@ class Plugin:
         async def record(kind, _event, *args):
             self.calls.append((kind, *args))
 
+        self._is_allowed = lambda event: event.role == "admin"
+        self._handle_create_category = lambda event, name: record("create", event, name)
         self._handle_view_category = lambda event, name: record("category", event, name)
         self._handle_view_number = lambda event, num: record("number", event, num)
         self._handle_view_multiple = lambda event, name, num: record("multiple", event, name, num)
@@ -180,3 +190,34 @@ def test_registered_handlers_also_restore_original_slash(
     event = Event(original=original, processed=processed, role=role)
     asyncio.run(scope[method](plugin, event))
     assert plugin.calls == [expected]
+
+
+@pytest.mark.parametrize("method", ["handle_gallery_message", "cmd_create"])
+@pytest.mark.parametrize(
+    "original,processed,expected",
+    [
+        ("/创建 爱莉", "创建 爱莉", "airi"),
+        ("/创建  新分类", "创建  新分类", "新分类"),
+        ("/创建　新分类", "创建 新分类", "新分类"),
+        ("@小浅子(123) /创建 新分类", "创建 新分类", "新分类"),
+        ("/创建爱莉", "创建爱莉", None),
+        ("/创建新分类", "创建 新分类", None),
+        ("@小浅子(123) /创建新分类", "创建 新分类", None),
+        ("/创建", "创建", None),
+        ("/创建   ", "创建", None),
+        ("/创建\n新分类", "创建 新分类", None),
+        ("创建 新分类", "创建 新分类", None),
+        ("创建新分类", "创建新分类", None),
+    ],
+)
+@pytest.mark.parametrize("role", ["admin", "member"])
+def test_create_category_requires_explicit_slash_and_separator(
+    method, original, processed, expected, role
+):
+    plugin = Plugin()
+    event = Event(original=original, processed=processed, role=role)
+    asyncio.run(scope[method](plugin, event))
+    assert plugin.calls == ([("create", expected)] if expected and role == "admin" else [])
+    assert event.sent == (["没有权限执行此操作。"] if expected and role != "admin" else [])
+    if method == "handle_gallery_message":
+        assert event.stopped is bool(expected)

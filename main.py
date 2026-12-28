@@ -311,7 +311,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.24"
+CURRENT_PLUGIN_VERSION = "v2.12.25"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -1040,7 +1040,7 @@ class Main(Star):
     @filter.command("创建")
     async def cmd_create(self, event: AstrMessageEvent):
         """注册 `/创建` 命令显示在命令列表并创建分类（参数跟随命令）。"""
-        text = self._normalize_command_text(event, "创建")
+        text = self._event_gallery_command_text(event)
         action = self._parse_action(text)
         if action and action[0] == "create_category":
             if not self._is_allowed(event):
@@ -3047,7 +3047,7 @@ class Main(Star):
                 "- /昵称列表：以图片形式查看当前分类昵称映射",
                 "",
                 "内容管理：",
-                "- /创建<分类>：创建一个新的分类文件夹",
+                "- /创建 <分类>：创建一个新的分类文件夹（必须有空格）",
                 f"- /上传<分类>：回复图片、多图或合并转发聊天记录后上传到对应分类，单次最多 {UPLOAD_BATCH_MAX} 张（快捷：/sz<分类>）",
                 "- /查看贡献：仅 QQ 群或私聊，查询自己的累计贡献图片数量",
                 "- /贡献榜（/查看贡献榜、/贡献排行）：全图库累计贡献前 10 名和自己的排名",
@@ -3274,7 +3274,7 @@ class Main(Star):
                 return "random_draw", int(count_match.group(1))
             return "random_draw_invalid", None
 
-        create_match = re.match(r"^/创建\s*(.+)$", normalized)
+        create_match = re.fullmatch(r"/创建[^\S\r\n]+([^\r\n]+)", normalized)
         upload_match = re.match(r"^/上传\s*(.+)$", normalized)
         delete_action = _parse_gallery_delete_command(normalized)
 
@@ -4435,7 +4435,7 @@ class Main(Star):
         if not category_dir:
             await event.send(
                 event.plain_result(
-                    f"分类【{category}】不存在，请先使用 /创建{category} 创建分类。"
+                    f"分类【{category}】不存在，请先使用 /创建 {category} 创建分类。"
                 )
             )
             return
@@ -4890,7 +4890,7 @@ class Main(Star):
                     "内容管理",
                     "会改变本地图库内容，操作前看准分类和编号",
                     [
-                        ("/创建<分类>", "创建新的分类文件夹"),
+                        ("/创建 <分类>", "创建新的分类文件夹，命令与分类之间必须有空格"),
                         ("/上传<分类>", f"回复图片、多图或合并转发后上传，最多 {UPLOAD_BATCH_MAX} 张；快捷 /sz"),
                         ("/查看贡献", "QQ 群和私聊查看自己累计贡献了多少张图片"),
                         ("/贡献榜 / /查看贡献榜", "以贡献榜海报查看全图库累计投稿前 10 名及自己的排名"),
