@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.24-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.25-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -183,7 +183,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `/创建<分类>` | 创建一个新的分类文件夹 |
+| `/创建 <分类>` | 创建一个新的分类文件夹，必须保留空格 |
 | `/上传<分类>` / `/上传 <分类>` | 回复图片、多图或合并转发聊天记录后上传到指定分类；分类前有无空格均可，单次最多 100 张 |
 | `/查看贡献` | 仅 QQ 群聊/私聊，查看本人累计成功投稿的图片数量；无需管理权限 |
 | `/贡献榜` / `/查看贡献榜` | 仅 QQ 群聊/私聊，全图库累计贡献前 10 位及本人排名；无需管理权限 |
@@ -391,7 +391,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 | `/airi_gallery` / `/画廊帮助` / `/图库帮助` | 全员 | 查看简洁版帮助速查 |
 | `/画廊帮助详细` | 全员 | 查看完整命令说明，包含内容管理与远程同步 |
 | `/画廊检查` | 按权限配置 | 只读检查配置、权限、远程连接和插件更新 |
-| `/创建<分类>` | 管理员 | 创建新分类 |
+| `/创建 <分类>` | 管理员 | 创建新分类，必须保留空格 |
 | `/上传<分类>` 或 `/上传 <分类>` | 管理员 | 回复图片、多图或合并转发聊天记录后上传；分类前有无空格均可，完全重复直接拦截，相似图会给出序号/预览 |
 | `/强制上传` | 管理员 | 5 分钟内确认最近一张仅因感知相似被拦下的图片；不能绕过完全重复 |
 | `/删除123` | 管理员 | 删除指定编号图片 |
@@ -435,6 +435,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.25
+
+- `/创建 <分类>` 必须在命令与分类之间保留空格，不再兼容 `/创建分类`，同步更新帮助与上传提示。
+
 ### v2.12.24
 
 - 普通多图消息改为逐张独立发送，合并转发失败时同样逐张回退。
