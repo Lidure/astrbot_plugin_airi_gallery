@@ -369,9 +369,9 @@ def render_category_list_poster(
     canvas, drawer = _new_poster(width, height)
     font_text = "Airi 画廊个分类张图片暂无封面…0123456789" + "".join(n for n, _, _ in entries)
     title_font = load_collage_font(48, font_path, text=font_text) or ImageFont.load_default()
-    name_font = load_collage_font(32, font_path, text=font_text) or ImageFont.load_default()
-    compact_name_font = load_collage_font(28, font_path, text=font_text) or name_font
-    count_font = load_collage_font(23, font_path, text=font_text) or ImageFont.load_default()
+    name_font = load_collage_font(38, font_path, text=font_text) or ImageFont.load_default()
+    compact_name_font = load_collage_font(32, font_path, text=font_text) or name_font
+    count_font = load_collage_font(26, font_path, text=font_text) or ImageFont.load_default()
     meta_font = load_collage_font(22, font_path, text=font_text) or ImageFont.load_default()
 
     drawer.text((outer, 24), "Airi 画廊", fill=_INK, font=title_font)
