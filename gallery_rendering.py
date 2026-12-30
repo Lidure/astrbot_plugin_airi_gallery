@@ -359,7 +359,7 @@ def render_category_list_poster(
     if not entries:
         raise ValueError("categories must not be empty")
 
-    outer, gap, card_w, card_h = 32, 16, 224, 316
+    outer, gap, card_w, card_h = 32, 16, 224, 328
     cols, width, grid_x = _center_grid(len(entries), card_w, gap, outer, 760)
     cover_size = card_w - 20
     header_h = 148
@@ -368,10 +368,11 @@ def render_category_list_poster(
 
     canvas, drawer = _new_poster(width, height)
     font_text = "Airi 画廊个分类张图片暂无封面…0123456789" + "".join(n for n, _, _ in entries)
-    title_font = load_collage_font(44, font_path, text=font_text) or ImageFont.load_default()
-    name_font = load_collage_font(24, font_path, text=font_text) or ImageFont.load_default()
-    count_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
-    meta_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
+    title_font = load_collage_font(46, font_path, text=font_text) or ImageFont.load_default()
+    name_font = load_collage_font(27, font_path, text=font_text) or ImageFont.load_default()
+    compact_name_font = load_collage_font(24, font_path, text=font_text) or name_font
+    count_font = load_collage_font(23, font_path, text=font_text) or ImageFont.load_default()
+    meta_font = load_collage_font(22, font_path, text=font_text) or ImageFont.load_default()
 
     drawer.text((outer, 24), "Airi 画廊", fill=_INK, font=title_font)
     total = sum(count for _, count, _ in entries)
@@ -409,14 +410,20 @@ def render_category_list_poster(
 
         # Reserve a fixed two-line name region and a separate count baseline.
         # A short category and a long one therefore have identical card heights.
-        names = _wrapped_lines(drawer, name, name_font, card_w - 24, max_lines=2)
+        # Prefer the larger font, but retain more of a long name before
+        # resorting to ellipsis. Counts always stay on their own baseline.
+        label_w = card_w - 24
+        label_font = name_font
+        if len(wrap_text(drawer, name, label_font, label_w)) > 2:
+            label_font = compact_name_font
+        names = _wrapped_lines(drawer, name, label_font, label_w, max_lines=2)
         for line_no, line in enumerate(names):
             _draw_centered_text(
-                drawer, line, name_font, x + card_w // 2,
-                y + 248 + (line_no - (len(names) - 1) / 2) * 30,
+                drawer, line, label_font, x + card_w // 2,
+                y + 252 + (line_no - (len(names) - 1) / 2) * 34,
             )
         _draw_centered_text(
-            drawer, f"{count} 张", count_font, x + card_w // 2, y + 296, fill=_MUTED,
+            drawer, f"{count} 张", count_font, x + card_w // 2, y + 307, fill=_MUTED,
         )
 
     output_path = Path(output_path)

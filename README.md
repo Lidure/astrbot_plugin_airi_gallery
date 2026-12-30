@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.26-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.27-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -435,6 +435,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.27
+
+- 略微放大 `/查看画廊` 的分类名称、数量及标题字号，针对长分类名自适应缩小并调整卡片文字区间距，保留八列缩略图布局。
+
 ### v2.12.26
 
 - `/查看画廊` 与 `/看全部 <分类>` 的回复图片统一为每行最多 8 列，保持完整原比例缩略图，优化分类名称、数量与图片编号的对齐，保留原有拼图压缩配置。
