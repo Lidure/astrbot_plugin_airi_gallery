@@ -4,7 +4,6 @@ import asyncio
 import base64 as b64mod
 import hashlib
 import json
-import math
 import re
 import secrets
 import threading
@@ -208,6 +207,7 @@ try:
         build_upload_comparison_card as _build_upload_comparison_card,
         render_aliases_poster as _render_aliases_poster,
         render_category_list_poster as _render_category_list_poster,
+        render_category_collage as _render_category_collage,
         render_help_poster as _render_help_poster,
         draw_cute_background as _draw_cute_background,
         load_collage_font as _load_collage_font,
@@ -221,6 +221,7 @@ except ImportError:
         build_upload_comparison_card as _build_upload_comparison_card,
         render_aliases_poster as _render_aliases_poster,
         render_category_list_poster as _render_category_list_poster,
+        render_category_collage as _render_category_collage,
         render_help_poster as _render_help_poster,
         draw_cute_background as _draw_cute_background,
         load_collage_font as _load_collage_font,
@@ -311,7 +312,7 @@ GITHUB_TREE_CREATE_RETRY_STATUSES = {0, 500, 502, 503, 504}
 GITHUB_TREE_CREATE_RETRY_BASE_DELAY_SECONDS = 1.0
 GITHUB_TREE_CREATE_CHUNK_SIZE = 250
 GITHUB_TREE_MUTATION_CHUNK_SIZE = 100
-CURRENT_PLUGIN_VERSION = "v2.12.25"
+CURRENT_PLUGIN_VERSION = "v2.12.26"
 UPDATE_METADATA_URL = "https://raw.githubusercontent.com/Lidure/astrbot_plugin_airi_gallery/main/metadata.yaml"
 UPDATE_CACHE_SECONDS = 600.0
 _GIT_REQUEST_STATE = threading.local()
@@ -4729,86 +4730,32 @@ class Main(Star):
         return int(report.get("renamed", 0)) if report.get("ok") else 0
 
     async def _build_category_collage(self, category: str, images: list[Path]) -> Path | None:
-        try:
-            from PIL import Image as PILImage
-            from PIL import ImageDraw, ImageFont, ImageOps
-        except Exception:
-            logger.error("缺少 Pillow 依赖，无法生成看全部拼图")
-            return None
-
         if not images:
             return None
 
         indexed_images = sorted(
-            [
-                (int(path.stem), path)
-                for path in images
-                if path.stem.isdigit()
-            ],
+            [(int(path.stem), path) for path in images if path.stem.isdigit()],
             key=lambda item: item[0],
         )
         if not indexed_images:
             indexed_images = [(idx + 1, path) for idx, path in enumerate(images)]
 
-        scale = self.view_all_collage_scale if self.view_all_collage_compress else 1.0
-        thumb_size = max(96, int(round(220 * scale)))
-        label_height = max(24, int(round(36 * scale)))
-        padding = max(12, int(round(24 * scale)))
-        gap = max(8, int(round(18 * scale)))
-        cols = min(5, max(1, math.ceil(math.sqrt(len(indexed_images)))))
-        rows = math.ceil(len(indexed_images) / cols)
-        cell_w = thumb_size
-        cell_h = thumb_size + label_height
-        canvas_w = padding * 2 + cols * cell_w + (cols - 1) * gap
-        canvas_h = padding * 2 + rows * cell_h + (rows - 1) * gap
-
-        canvas = PILImage.new("RGB", (canvas_w, canvas_h), (248, 248, 248))
-        drawer = ImageDraw.Draw(canvas)
-        font_size = max(18, int(round(28 * scale)))
-        font = _load_collage_font(font_size, self.collage_font_path) or ImageFont.load_default()
-
-        for pos, (index, image_path) in enumerate(indexed_images):
-            row = pos // cols
-            col = pos % cols
-            x = padding + col * (cell_w + gap)
-            y = padding + row * (cell_h + gap)
-
-            drawer.rectangle(
-                [x - 2, y - 2, x + thumb_size + 2, y + thumb_size + 2],
-                fill=(232, 232, 232),
-            )
-
-            try:
-                with PILImage.open(image_path) as img:
-                    rgb_img = img.convert("RGB")
-                    preview = ImageOps.contain(
-                        rgb_img,
-                        (thumb_size, thumb_size),
-                        method=PILImage.Resampling.LANCZOS,
-                    )
-            except Exception as exc:
-                logger.warning(f"拼图读取失败 {image_path}: {exc}")
-                drawer.rectangle([x, y, x + thumb_size, y + thumb_size], fill=(250, 220, 220))
-                drawer.text((x + 8, y + 8), "加载失败", fill=(120, 20, 20), font=font)
-            else:
-                offset_x = x + (thumb_size - preview.width) // 2
-                offset_y = y + (thumb_size - preview.height) // 2
-                drawer.rectangle([x, y, x + thumb_size, y + thumb_size], fill=(255, 255, 255))
-                canvas.paste(preview, (offset_x, offset_y))
-
-            label = f"#{index}"
-            label_y = y + thumb_size + max(4, int(round(5 * scale)))
-            drawer.text((x + max(6, int(round(8 * scale))), label_y), label, fill=(25, 25, 25), font=font)
-
         output_dir = self._prepare_generated_output_dir()
         output_path = output_dir / f"{_sanitize_component(category)}_all_{int(time.time() * 1000)}.png"
-        canvas.save(
-            output_path,
-            format="PNG",
-            optimize=self.view_all_collage_compress,
-            compress_level=9 if self.view_all_collage_compress else 6,
-        )
-        return output_path
+        try:
+            return await asyncio.to_thread(
+                _render_category_collage,
+                category,
+                indexed_images,
+                output_path,
+                font_path=self.collage_font_path,
+                compress=self.view_all_collage_compress,
+                scale=self.view_all_collage_scale,
+                on_error=lambda path, exc: logger.warning(f"拼图读取失败 {path}: {exc}"),
+            )
+        except Exception as exc:
+            logger.error(f"生成分类拼图失败: {exc}")
+            return None
 
     async def _build_category_list_image(self, categories: list[str]) -> Path | None:
         if not categories:

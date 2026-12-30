@@ -298,6 +298,44 @@ def _new_poster(width: int, height: int):
     return canvas, drawer
 
 
+GALLERY_GRID_COLUMNS = 8
+
+
+def _center_grid(count: int, card_w: int, gap: int, margin: int, min_width: int):
+    """Use up to eight equal cells; don't stretch small or incomplete rows."""
+    cols = min(GALLERY_GRID_COLUMNS, max(1, count))
+    grid_w = cols * card_w + (cols - 1) * gap
+    width = max(min_width, grid_w + margin * 2)
+    return cols, width, (width - grid_w) // 2
+
+
+def _draw_centered_text(drawer, text, font, center_x, center_y, *, fill=_INK):
+    left, top, right, bottom = drawer.textbbox((0, 0), text, font=font)
+    drawer.text(
+        (round(center_x - (left + right) / 2), round(center_y - (top + bottom) / 2)),
+        text, font=font, fill=fill,
+    )
+
+
+def _paste_grid_preview(canvas, path, box):
+    """Contain the first frame, including transparent and very wide/tall images."""
+    from PIL import Image as PILImage
+    from PIL import ImageOps
+
+    x, y, w, h = box
+    with PILImage.open(path) as opened:
+        preview = ImageOps.contain(
+            ImageOps.exif_transpose(opened).convert("RGBA"),
+            (w, h),
+            method=PILImage.Resampling.LANCZOS,
+        )
+    canvas.paste(
+        preview,
+        (x + (w - preview.width) // 2, y + (h - preview.height) // 2),
+        preview.getchannel("A"),
+    )
+
+
 def render_category_list_poster(
     categories: list[tuple[str, int] | tuple[str, int, Path | None]],
     output_path: Path,
@@ -305,9 +343,8 @@ def render_category_list_poster(
     font_path: str | None = None,
     decoration_path: Path | None = None,
 ) -> Path:
-    """Render `/查看画廊` as a four-column cover grid."""
-    from PIL import Image as PILImage
-    from PIL import ImageDraw, ImageFont, ImageOps
+    """Render `/查看画廊` as an eight-column cover grid."""
+    from PIL import ImageFont
 
     entries: list[tuple[str, int, Path | None]] = []
     for raw_entry in categories:
@@ -322,106 +359,165 @@ def render_category_list_poster(
     if not entries:
         raise ValueError("categories must not be empty")
 
-    font_text = "Airi 画廊每个分类放一张完整缩略图想看哪一页一眼就知道个分类张图片暂无封面编号查看…0123456789" + "".join(n for n, _, _ in entries)
-    width = 1440
-    outer = 48
-    gap_x = 18
-    gap_y = 18
-    cols = min(4, max(1, len(entries)))
-    card_w = (width - outer * 2 - gap_x * (cols - 1)) // cols
-    cover_h = 190
-    card_h = 274
-    header_h = 190
+    outer, gap, card_w, card_h = 32, 16, 224, 316
+    cols, width, grid_x = _center_grid(len(entries), card_w, gap, outer, 760)
+    cover_size = card_w - 20
+    header_h = 148
     rows = (len(entries) + cols - 1) // cols
-    height = header_h + rows * card_h + max(0, rows - 1) * gap_y + 48
+    height = header_h + rows * card_h + (rows - 1) * gap + outer
 
     canvas, drawer = _new_poster(width, height)
-    title_font = load_collage_font(48, font_path, text=font_text) or ImageFont.load_default()
-    subtitle_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
-    meta_font = load_collage_font(17, font_path, text=font_text) or ImageFont.load_default()
-    count_font = load_collage_font(22, font_path, text=font_text) or ImageFont.load_default()
+    font_text = "Airi 画廊个分类张图片暂无封面…0123456789" + "".join(n for n, _, _ in entries)
+    title_font = load_collage_font(44, font_path, text=font_text) or ImageFont.load_default()
+    name_font = load_collage_font(24, font_path, text=font_text) or ImageFont.load_default()
+    count_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
+    meta_font = load_collage_font(20, font_path, text=font_text) or ImageFont.load_default()
 
-    drawer.text((outer, 42), "Airi 画廊", fill=_INK, font=title_font)
-    drawer.text(
-        (outer, 102),
-        "每个分类放一张完整缩略图，想看哪一页一眼就知道",
-        fill=_MUTED,
-        font=subtitle_font,
-    )
+    drawer.text((outer, 24), "Airi 画廊", fill=_INK, font=title_font)
     total = sum(count for _, count, _ in entries)
-    w1, _ = _draw_small_pill(drawer, (outer, 138), f"{len(entries)} 个分类", meta_font)
+    w1, _ = _draw_small_pill(drawer, (outer, 94), f"{len(entries)} 个分类", meta_font)
     _draw_small_pill(
-        drawer,
-        (outer + w1 + 10, 138),
-        f"{total} 张图片",
-        meta_font,
-        fill=_BLUE_SOFT,
+        drawer, (outer + w1 + 10, 94), f"{total} 张图片", meta_font, fill=_BLUE_SOFT,
     )
-    _paste_header_decoration(canvas, decoration_path, max_size=(132, 132))
+    _paste_header_decoration(canvas, decoration_path, max_size=(112, 112))
 
     for index, (name, count, cover_path) in enumerate(entries):
-        row = index // cols
-        col = index % cols
-        x = outer + col * (card_w + gap_x)
-        y = header_h + row * (card_h + gap_y)
-        _draw_shadowed_card(drawer, (x, y, x + card_w, y + card_h), radius=22)
-
-        cover_x = x + 16
-        cover_y = y + 16
-        cover_w = card_w - 32
-        cover_box = (cover_x, cover_y, cover_x + cover_w, cover_y + cover_h)
-        drawer.rounded_rectangle(cover_box, radius=18, fill=(245, 244, 249))
+        row, col = divmod(index, cols)
+        x = grid_x + col * (card_w + gap)
+        y = header_h + row * (card_h + gap)
+        _draw_shadowed_card(drawer, (x, y, x + card_w, y + card_h), radius=16)
+        cover_x, cover_y = x + 10, y + 10
+        drawer.rounded_rectangle(
+            (cover_x, cover_y, cover_x + cover_size, cover_y + cover_size),
+            radius=12, fill=(245, 244, 249),
+        )
 
         pasted = False
         if cover_path:
             try:
-                with PILImage.open(cover_path) as opened:
-                    cover = ImageOps.contain(
-                        opened.convert("RGB"),
-                        (cover_w - 12, cover_h - 12),
-                        method=PILImage.Resampling.LANCZOS,
-                    )
-                paste_x = cover_x + (cover_w - cover.width) // 2
-                paste_y = cover_y + (cover_h - cover.height) // 2
-                canvas.paste(cover, (paste_x, paste_y))
+                _paste_grid_preview(
+                    canvas, cover_path, (cover_x + 4, cover_y + 4, cover_size - 8, cover_size - 8),
+                )
                 pasted = True
             except Exception:
-                pasted = False
-
+                pass
         if not pasted:
-            placeholder = "暂无封面"
-            pw, ph = text_size(drawer, placeholder, meta_font)
-            drawer.text(
-                (cover_x + (cover_w - pw) // 2, cover_y + (cover_h - ph) // 2),
-                placeholder,
-                fill=_SOFT,
-                font=meta_font,
+            _draw_centered_text(
+                drawer, "暂无封面", meta_font,
+                cover_x + cover_size // 2, cover_y + cover_size // 2, fill=_SOFT,
             )
 
-        count_text = f"{count} 张"
-        count_w, count_h = text_size(drawer, count_text, count_font)
-        name_font, display_name = fit_text_to_width(
-            drawer,
-            name,
-            preferred_size=25,
-            min_size=16,
-            max_width=max(48, card_w - 36 - count_w - 12),
-            font_path=font_path,
-        )
-        name_w, name_h = text_size(drawer, display_name, name_font)
-        label_y = y + 224
-        drawer.text((x + 18, label_y), display_name, fill=_INK, font=name_font)
-        drawer.text(
-            (x + 18 + name_w + 12, label_y + max(0, (name_h - count_h) // 2)),
-            count_text,
-            fill=_MUTED,
-            font=count_font,
+        # Reserve a fixed two-line name region and a separate count baseline.
+        # A short category and a long one therefore have identical card heights.
+        names = _wrapped_lines(drawer, name, name_font, card_w - 24, max_lines=2)
+        for line_no, line in enumerate(names):
+            _draw_centered_text(
+                drawer, line, name_font, x + card_w // 2,
+                y + 248 + (line_no - (len(names) - 1) / 2) * 30,
+            )
+        _draw_centered_text(
+            drawer, f"{count} 张", count_font, x + card_w // 2, y + 296, fill=_MUTED,
         )
 
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(output_path, format="PNG", optimize=True)
     return output_path
+
+
+def render_category_collage(
+    category: str,
+    indexed_images: list[tuple[int, Path]],
+    output_path: Path,
+    *,
+    font_path: str | None = None,
+    compress: bool = False,
+    scale: float = 1.0,
+    on_error=None,
+) -> Path:
+    """Render a category's numbered thumbnails, up to eight per row."""
+    from PIL import Image as PILImage
+    from PIL import ImageDraw, ImageFont
+
+    if not indexed_images:
+        raise ValueError("indexed_images must not be empty")
+
+    scale = max(0.5, min(1.0, float(scale))) if compress else 1.0
+    thumb = max(96, round(220 * scale))
+    inset = max(6, round(8 * scale))
+    gap = max(8, round(14 * scale))
+    outer = max(16, round(28 * scale))
+    label_h = max(30, round(38 * scale))
+    card_w = thumb + inset * 2
+    card_h = thumb + inset + label_h
+    header_h = max(86, round(112 * scale))
+    cols, width, grid_x = _center_grid(
+        len(indexed_images), card_w, gap, outer, max(360, round(480 * scale)),
+    )
+    rows = (len(indexed_images) + cols - 1) // cols
+    height = header_h + rows * card_h + (rows - 1) * gap + outer
+    radius = max(8, round(14 * scale))
+
+    # RGB keeps memory usage bounded for large category collages.
+    canvas = PILImage.new("RGB", (width, height), _BG_TOP)
+    drawer = ImageDraw.Draw(canvas)
+    draw_cute_background(drawer, width, height, _BG_TOP, _BG_BOTTOM)
+
+    title_font, title = fit_text_to_width(
+        drawer, str(category),
+        preferred_size=max(24, round(38 * scale)), min_size=18,
+        max_width=width - outer * 2, font_path=font_path,
+    )
+    meta_font = load_collage_font(
+        max(16, round(21 * scale)), font_path, text="张图片加载失败0123456789",
+    ) or ImageFont.load_default()
+    label_font = load_collage_font(
+        max(18, round(26 * scale)), font_path, text="#0123456789",
+    ) or ImageFont.load_default()
+    drawer.text((outer, max(8, round(13 * scale))), title, font=title_font, fill=_INK)
+    drawer.text(
+        (outer, header_h - max(32, round(39 * scale))),
+        f"{len(indexed_images)} 张图片", font=meta_font, fill=_MUTED,
+    )
+
+    for pos, (index, path) in enumerate(indexed_images):
+        row, col = divmod(pos, cols)
+        x = grid_x + col * (card_w + gap)
+        y = header_h + row * (card_h + gap)
+        _draw_shadowed_card(drawer, (x, y, x + card_w, y + card_h), radius=radius)
+        tx, ty = x + inset, y + inset
+        drawer.rounded_rectangle(
+            (tx, ty, tx + thumb, ty + thumb), radius=max(4, radius - 4),
+            fill=(245, 244, 249),
+        )
+        try:
+            _paste_grid_preview(canvas, path, (tx + 2, ty + 2, thumb - 4, thumb - 4))
+        except Exception as exc:
+            if on_error is not None:
+                on_error(path, exc)
+            _draw_centered_text(
+                drawer, "加载失败", meta_font, tx + thumb // 2, ty + thumb // 2,
+                fill=(155, 88, 102),
+            )
+        label = f"#{index}"
+        font = label_font
+        if text_size(drawer, label, font)[0] > card_w - 2 * inset:
+            font, label = fit_text_to_width(
+                drawer, label, preferred_size=max(18, round(26 * scale)),
+                min_size=12, max_width=card_w - 2 * inset, font_path=font_path,
+            )
+        _draw_centered_text(
+            drawer, label, font, x + card_w // 2,
+            ty + thumb + label_h // 2, fill=_INK,
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(
+        output_path, format="PNG", optimize=compress, compress_level=9 if compress else 6,
+    )
+    return output_path
+
 
 def render_aliases_poster(
     grouped_aliases: dict[str, list[str]],

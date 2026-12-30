@@ -32,33 +32,27 @@ def test_category_card_entry_uses_folder_name_and_first_image():
     ) == ("other", 1, Path("other/3.webp"))
 
 
-def test_category_poster_uses_four_column_cover_grid(tmp_path):
+def test_category_poster_uses_eight_column_cover_grid(tmp_path):
     from PIL import Image
 
     entries = []
-    colors = [
-        (220, 40, 40),
-        (40, 180, 80),
-        (50, 90, 220),
-        (220, 170, 40),
-        (180, 60, 190),
-    ]
-    for index, color in enumerate(colors):
-        cover = tmp_path / f"cover-{index}.png"
+    colors = [(35 + i * 19, 180 - i * 11, 40 + i * 13) for i in range(9)]
+    for i, color in enumerate(colors):
+        cover = tmp_path / f"cover-{i}.png"
         Image.new("RGB", (480, 320), color).save(cover)
-        entries.append((f"分类{index + 1}", index + 3, cover))
+        entries.append((f"分类{i + 1}", i + 3, cover))
 
     output = tmp_path / "categories.png"
     rendering.render_category_list_poster(entries, output)
 
-    assert output.exists()
     with Image.open(output).convert("RGB") as poster:
-        assert poster.width == 1440
-        # Five cards must occupy two rows when the overview uses exactly four columns.
-        assert poster.height >= 700
-        pixels = list(_pixel_data(poster))
-        for color in colors:
-            assert pixels.count(color) > 1000
+        assert poster.size == (1968, 828)
+        for i, color in enumerate(colors):
+            row, col = divmod(i, 8)
+            # The eighth card remains in row one; the ninth starts row two.
+            assert poster.getpixel((144 + col * 240, 260 + row * 332)) == color
+        # No enlarged final card and no duplicate thumbnail in unused cells.
+        assert poster.getpixel((384, 592)) != colors[-1]
 
 
 def test_category_thumbnail_preserves_both_edges_of_wide_image(tmp_path):
@@ -76,28 +70,93 @@ def test_category_thumbnail_preserves_both_edges_of_wide_image(tmp_path):
     rendering.render_category_list_poster(entries, output)
 
     with Image.open(output).convert("RGB") as poster:
-        first_cover = poster.crop((64, 206, 354, 396))
+        first_cover = poster.crop((42, 158, 246, 362))
         pixels = list(_pixel_data(first_cover))
         assert pixels.count((230, 40, 40)) > 20
         assert pixels.count((40, 80, 230)) > 20
 
 
-def test_category_count_is_drawn_inline_to_the_right_of_name(tmp_path):
+def test_category_counts_have_fixed_aligned_row_and_long_names_fit(tmp_path):
     from PIL import Image
 
     cover = tmp_path / "plain.png"
     Image.new("RGB", (300, 200), (235, 235, 235)).save(cover)
-    output = tmp_path / "inline-count.png"
-    entries = [("A", 8888, cover), ("B", 1, cover), ("C", 1, cover), ("D", 1, cover)]
+    output = tmp_path / "aligned-count.png"
+    entries = [
+        ("A", 8888, cover),
+        ("一个非常非常长的分类名称用于检查两行名称不会影响数量的对齐", 1, cover),
+        ("C", 2, None),
+        ("D", 3, cover),
+    ]
     rendering.render_category_list_poster(entries, output)
 
     with Image.open(output).convert("RGB") as poster:
-        # The first card starts at x=48. With the short label "A", dark pixels
-        # farther right on the same text band must come from the inline count.
-        inline_band = poster.crop((95, 408, 200, 445))
-        dark_pixels = sum(
-            1
-            for r, g, b in _pixel_data(inline_band)
-            if r < 120 and g < 120 and b < 140
+        for col in range(4):
+            x = 32 + col * 240
+            count_band = poster.crop((x + 10, 432, x + 214, 457))
+            dark_pixels = sum(
+                1 for r, g, b in _pixel_data(count_band)
+                if r < 150 and g < 150 and b < 170
+            )
+            assert dark_pixels > 10
+            # No text can leak into the gutter between adjacent cards.
+            gutter = poster.crop((x + 228, 370, x + 236, 457))
+            assert all(r >= 150 and g >= 150 and b >= 170 for r, g, b in _pixel_data(gutter))
+
+
+def test_numbered_collage_uses_eight_columns_and_preserves_compression(tmp_path):
+    from PIL import Image
+
+    images = []
+    colors = [(30 + i * 20, 180 - i * 12, 50 + i * 11) for i in range(9)]
+    for i, color in enumerate(colors):
+        path = tmp_path / f"{101 + i}.png"
+        Image.new("RGB", (250, 500) if i % 2 else (500, 250), color).save(path)
+        images.append((101 + i, path))
+
+    for compress, scale in ((False, 0.5), (True, 0.5), (True, 0.85)):
+        output = tmp_path / f"collage-{compress}-{scale}.png"
+        rendering.render_category_collage(
+            "测试分类", images, output, compress=compress, scale=scale,
         )
-        assert dark_pixels > 20
+        effective = scale if compress else 1.0
+        thumb = max(96, round(220 * effective))
+        inset = max(6, round(8 * effective))
+        gap = max(8, round(14 * effective))
+        outer = max(16, round(28 * effective))
+        label_h = max(30, round(38 * effective))
+        card_w = thumb + 2 * inset
+        card_h = thumb + inset + label_h
+        header_h = max(86, round(112 * effective))
+        with Image.open(output).convert("RGB") as poster:
+            assert poster.size == (outer * 2 + 8 * card_w + 7 * gap,
+                                   header_h + 2 * card_h + gap + outer)
+            for i, color in enumerate(colors):
+                row, col = divmod(i, 8)
+                x = outer + col * (card_w + gap)
+                y = header_h + row * (card_h + gap)
+                assert poster.getpixel((x + card_w // 2, y + inset + thumb // 2)) == color
+                band = poster.crop((x + inset, y + inset + thumb, x + card_w - inset, y + card_h))
+                assert any(r < 100 and g < 100 and b < 140 for r, g, b in _pixel_data(band))
+
+
+def test_collage_transparent_and_unreadable_thumbnails_keep_their_cells(tmp_path):
+    from PIL import Image, ImageDraw
+
+    icon = tmp_path / "transparent.png"
+    image = Image.new("RGBA", (220, 220), (0, 0, 0, 0))
+    ImageDraw.Draw(image).rectangle((80, 80, 139, 139), fill=(230, 40, 40, 255))
+    image.save(icon)
+    missing = tmp_path / "missing.png"
+    output = tmp_path / "placeholder.png"
+    errors = []
+    rendering.render_category_collage(
+        "分类", [(1, icon), (2, missing)], output,
+        on_error=lambda path, exc: errors.append(path),
+    )
+    assert errors == [missing]
+    with Image.open(output).convert("RGB") as poster:
+        # Both cells remain fixed; alpha is composited on a light background.
+        x, y = 28 + 8, 112 + 8
+        assert poster.getpixel((x + 110, y + 110)) == (230, 40, 40)
+        assert poster.getpixel((x + 20, y + 20)) == (245, 244, 249)
