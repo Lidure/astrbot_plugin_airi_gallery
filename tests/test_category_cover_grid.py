@@ -46,13 +46,13 @@ def test_category_poster_uses_eight_column_cover_grid(tmp_path):
     rendering.render_category_list_poster(entries, output)
 
     with Image.open(output).convert("RGB") as poster:
-        assert poster.size == (1968, 828)
+        assert poster.size == (1968, 852)
         for i, color in enumerate(colors):
             row, col = divmod(i, 8)
             # The eighth card remains in row one; the ninth starts row two.
-            assert poster.getpixel((144 + col * 240, 260 + row * 332)) == color
+            assert poster.getpixel((144 + col * 240, 260 + row * 344)) == color
         # No enlarged final card and no duplicate thumbnail in unused cells.
-        assert poster.getpixel((384, 592)) != colors[-1]
+        assert poster.getpixel((384, 604)) != colors[-1]
 
 
 def test_category_thumbnail_preserves_both_edges_of_wide_image(tmp_path):
@@ -93,14 +93,14 @@ def test_category_counts_have_fixed_aligned_row_and_long_names_fit(tmp_path):
     with Image.open(output).convert("RGB") as poster:
         for col in range(4):
             x = 32 + col * 240
-            count_band = poster.crop((x + 10, 432, x + 214, 457))
+            count_band = poster.crop((x + 10, 441, x + 214, 470))
             dark_pixels = sum(
                 1 for r, g, b in _pixel_data(count_band)
                 if r < 150 and g < 150 and b < 170
             )
             assert dark_pixels > 10
             # No text can leak into the gutter between adjacent cards.
-            gutter = poster.crop((x + 228, 370, x + 236, 457))
+            gutter = poster.crop((x + 228, 370, x + 236, 470))
             assert all(r >= 150 and g >= 150 and b >= 170 for r, g, b in _pixel_data(gutter))
 
 
@@ -160,3 +160,46 @@ def test_collage_transparent_and_unreadable_thumbnails_keep_their_cells(tmp_path
         x, y = 28 + 8, 112 + 8
         assert poster.getpixel((x + 110, y + 110)) == (230, 40, 40)
         assert poster.getpixel((x + 20, y + 20)) == (245, 244, 249)
+
+
+def test_category_larger_labels_adapt_long_names_and_keep_count_separate(tmp_path):
+    from PIL import Image
+
+    cover = tmp_path / "cover.png"
+    Image.new("RGB", (250, 250), (240, 240, 240)).save(cover)
+    entries = [
+        ("爱莉", 1000, cover),
+        ("桃井爱莉超长分类名称以及测试数字123456789", 99, cover),
+        ("MiKu写真集", 250, cover),
+    ]
+    draws = []
+    original = rendering._draw_centered_text
+
+    def record(drawer, text, font, center_x, center_y, **kwargs):
+        # Measure actual glyph bounds rather than assuming font ascenders.
+        box = drawer.textbbox((0, 0), text, font=font)
+        draws.append((text, font, center_x, center_y, box[2] - box[0], box[3] - box[1]))
+        return original(drawer, text, font, center_x, center_y, **kwargs)
+
+    rendering._draw_centered_text = record
+    try:
+        rendering.render_category_list_poster(entries, tmp_path / "labels.png")
+    finally:
+        rendering._draw_centered_text = original
+
+    assert len({d[2] for d in draws}) == 3
+    for center_x in sorted({d[2] for d in draws}):
+        labels = [d for d in draws if d[2] == center_x]
+        count = labels[-1]
+        names = labels[:-1]
+        assert 1 <= len(names) <= 2
+        assert all(name[4] <= 200 for name in names)
+        assert all(name[3] + name[5] / 2 < count[3] - count[5] / 2 for name in names)
+        assert count[3] == 455
+        assert count[3] + count[5] / 2 < 476
+        assert count[4] <= 200
+    short = next(d for d in draws if d[0] == "爱莉")
+    # Fonts use nominal 27px for names and 23px for counts, with the shared
+    # rounded font optionally scaled by its loader.
+    assert getattr(short[1], "size", 27) >= 27
+    assert getattr(next(d for d in draws if d[0] == "1000 张")[1], "size", 23) >= 23
