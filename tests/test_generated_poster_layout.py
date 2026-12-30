@@ -17,6 +17,7 @@ def _function_source(path: str, name: str) -> str:
 
 def test_rendering_module_exposes_adaptive_poster_builders():
     assert callable(getattr(rendering, "render_category_list_poster", None))
+    assert callable(getattr(rendering, "render_category_collage", None))
     assert callable(getattr(rendering, "render_aliases_poster", None))
     assert callable(getattr(rendering, "render_help_poster", None))
     assert callable(getattr(rendering, "fit_text_to_width", None))
@@ -25,9 +26,11 @@ def test_rendering_module_exposes_adaptive_poster_builders():
 
 def test_main_delegates_generated_posters_to_shared_rendering_module():
     category = _function_source("main.py", "_build_category_list_image")
+    collage = _function_source("main.py", "_build_category_collage")
     aliases = _function_source("main.py", "_build_aliases_image")
     help_image = _function_source("main.py", "_build_help_image")
     assert "_render_category_list_poster" in category
+    assert "_render_category_collage" in collage
     assert "_render_aliases_poster" in aliases
     assert "_render_help_poster" in help_image
     assert "p4.png" not in category

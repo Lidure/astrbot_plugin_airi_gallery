@@ -8,7 +8,7 @@
 [![AstrBot](https://img.shields.io/badge/AstrBot-Plugin-brightgreen?style=for-the-badge&logo=github)](https://github.com/Soulter/AstrBot)
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?style=for-the-badge&logo=python)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)]()
-[![Version](https://img.shields.io/badge/Version-v2.12.25-pink?style=for-the-badge)]()
+[![Version](https://img.shields.io/badge/Version-v2.12.26-pink?style=for-the-badge)]()
 
 <a href="https://count.getloli.com" target="_blank">
 	<img alt="Moe Counter" src="https://count.getloli.com/@astrbot_plugin_airi_gallery2?theme=miku&padding=7&offset=0&align=top&scale=1&pixelated=1&darkmode=auto">
@@ -37,7 +37,7 @@
 | 🪄 **轻量触发** | 使用 `看看<分类>`、`看看123`、`看全部<分类>` / `看所有<分类>` 快速取图 |
 | 🎲 **随机图片** | `看随机图片 N` 仅从真实分类名称包含「图片」的图库中随机抽取，可一次取多张 |
 | 💗 **QQ 投稿贡献** | QQ 命令成功上传后群内 @感谢、展示累计贡献；`/查看贡献` 查询个人贡献，`/贡献榜` 查看全图库排行 |
-| 🎨 **图片化输出** | 帮助说明、分类总览和昵称映射都以海报图片输出；分类总览使用四列完整缩略图卡片 |
+| 🎨 **图片化输出** | 帮助说明、分类总览和昵称映射都以海报图片输出；分类总览与看全部均使用八列完整缩略图卡片 |
 | 🔐 **权限控制** | 支持可选管理员与白名单控制，保护创建、上传、删除等操作 |
 | 🧹 **双端一致整理** | `/导入图库` 使用同一份全局 1..N 映射整理本地与 GitHub；远程状态不明时不单独改本地编号 |
 | 🔗 **合并转发** | 多图查看支持合并转发模式，告别刷屏 |
@@ -161,7 +161,7 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 
 输入 `/分类列表` 或 `/查看画廊` 查看所有分类：
 
-> `/查看画廊` 使用 1440px 四列分类卡片：每个分类取第一张图片作为完整缩略图并保持原比例，不再裁掉横图/竖图边缘；卡片直接显示分类文件夹原名，图片数量与分类名同行显示。
+> `/查看画廊` 与 `/看全部 <分类>` 均按每行最多 8 列排版：缩略图原比例完整显示，分类卡片的名称与数量独立对齐，分类内图片编号居中。少于 8 项时保持同样的卡片尺寸。
 
 <div align="center">
 
@@ -435,6 +435,10 @@ LLM 会在合适的对话场景中自动判断是否需要发表情包，并调�
 > **升级提醒**：贡献记录位于 `data/plugin_data/astrbot_plugin_airi_gallery/qq_upload_contributions.json`，它是持久化数据，不是缓存。请保留插件数据目录；**更新版本号不会重置已累计的张数**。
 
 ## 🚀 更新日志
+### v2.12.26
+
+- `/查看画廊` 与 `/看全部 <分类>` 的回复图片统一为每行最多 8 列，保持完整原比例缩略图，优化分类名称、数量与图片编号的对齐，保留原有拼图压缩配置。
+
 ### v2.12.25
 
 - `/创建 <分类>` 必须在命令与分类之间保留空格，不再兼容 `/创建分类`，同步更新帮助与上传提示。
